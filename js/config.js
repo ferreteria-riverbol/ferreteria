@@ -14,7 +14,7 @@ window.CONFIG = {
   API_URL: 'https://script.google.com/macros/s/AKfycbw_ISVmsIE4QD1rpv9lH5tlrScNO0pt41DKwfnFM7hc9zZlLIZgn64P2MK7phLf6gKYpw/exec',                       // ← PEGUE AQUÍ SU URL /exec
 
   NOMBRE_APP: 'Ferretería',
-  VERSION_APP: '12.2.2',
+  VERSION_APP: '12.2.3',
 
   SYNC_CADA_MINUTOS: 10,              // sincronización automática cuando hay internet
   SYNC_LOTE: 500,                    // registros por envío (la API acepta hasta 2000)
