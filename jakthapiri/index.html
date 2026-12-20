@@ -86,7 +86,11 @@
     monedaGuardar: { codigo: 'JPY', nombre: 'Yen japonés', simbolo: '¥', activo: true },
     unidadesGuardar: { unidades: ['Pieza', 'Unidad', 'Par', 'Juego', 'Paquete', 'Caja', 'Metro', 'Rollo', 'Kilogramo', 'Litro'] },
     configListar: {},
-    configGuardar: { clave: 'margen_valor_defecto', valor: '30' }
+    configGuardar: { clave: 'margen_valor_defecto', valor: '30' },
+    tipoCambioActual: {},
+    tipoCambioActualizar: {},
+    tipoCambioRegistrarManual: { moneda: 'PEN', tasa: '3,40', fecha: '' },
+    tipoCambioHistorial: { moneda: 'USD', dias: 30 }
   };
   Object.keys(EJEMPLOS).forEach(k => {
     const o = document.createElement('option');
