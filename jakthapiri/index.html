@@ -45,9 +45,20 @@
   <textarea id="datos" rows="8" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:13px;padding:8px;margin-top:4px"></textarea>
   <div class="botones"><button onclick="enviarConsola()">Enviar</button></div>
 
+  <h2 style="font-size:16px;margin-top:28px">Importar productos desde Excel o CSV</h2>
+  <p style="font-size:13px;color:#5f6368">La primera fila del archivo deben ser los encabezados (usa la plantilla). Primero revisa; si todo está bien, confirma.</p>
+  <input type="file" id="archivo" accept=".xlsx,.xls,.csv">
+  <label style="font-weight:normal"><input type="checkbox" id="actualizar" style="width:auto"> Actualizar productos cuyo código ya existe</label>
+  <div class="botones">
+    <button class="sec" onclick="descargarPlantilla()">Descargar plantilla</button>
+    <button class="sec" onclick="importar(false)">Revisar archivo</button>
+    <button onclick="importar(true)">Confirmar importación</button>
+  </div>
+
   <h2 style="font-size:16px;margin-top:28px">Respuesta</h2>
   <pre id="salida"></pre>
 
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
   let token = null;
   const $ = id => document.getElementById(id);
@@ -61,7 +72,21 @@
     'usuarioCrear (hijo)': { usuario: 'ventas1', nombre: 'Vendedor 1', email: '', rol: 'USUARIO', clave: 'temporal123', id_admin_padre: 'USR-...' },
     usuarioEditar: { id: 'USR-...', nombre: 'Nuevo nombre', email: 'correo@ejemplo.com' },
     usuarioCambiarEstado: { id: 'USR-...', activo: false },
-    usuarioRestablecerClave: { id: 'USR-...', claveNueva: 'temporal456' }
+    usuarioRestablecerClave: { id: 'USR-...', claveNueva: 'temporal456' },
+    catalogosObtener: {},
+    productosListar: { texto: '', categoria: '', pagina: 1, porPagina: 50 },
+    productoObtener: { codigo: 'ABC-001' },
+    productoCrear: { codigo: 'ABC-001', nombre: 'Destornillador plano 6 mm', marca: 'Marca X', categoria: 'Herramientas', usos: 'Electricista, Mecánico', unidad: 'Pieza', unid_paquete: 6, unid_caja: 120, barras_unidad: '7790001000012', caja_ancho_cm: 40, caja_alto_cm: 30, caja_prof_cm: 25, peso_caja_kg: 12.5 },
+    productoEditar: { id: 'PRD-...', marca: 'Otra marca' },
+    productoCambiarEstado: { id: 'PRD-...', activo: false },
+    productosPlantilla: {},
+    nombreGastoCrear: { nombre: 'Certificación' },
+    nombreGastoGuardar: { id: 'GTO-...', nombre: 'Nuevo nombre', activo: true },
+    categoriaGuardar: { id: 'CAT-...', nombre: 'Nuevo nombre' },
+    monedaGuardar: { codigo: 'JPY', nombre: 'Yen japonés', simbolo: '¥', activo: true },
+    unidadesGuardar: { unidades: ['Pieza', 'Unidad', 'Par', 'Juego', 'Paquete', 'Caja', 'Metro', 'Rollo', 'Kilogramo', 'Litro'] },
+    configListar: {},
+    configGuardar: { clave: 'margen_valor_defecto', valor: '30' }
   };
   Object.keys(EJEMPLOS).forEach(k => {
     const o = document.createElement('option');
@@ -101,6 +126,34 @@
       $('salida').textContent = 'No se pudo conectar: ' + err.message;
       return null;
     }
+  }
+
+  async function leerArchivo() {
+    const f = $('archivo').files[0];
+    if (!f) throw new Error('Elige un archivo.');
+    const buffer = await f.arrayBuffer();
+    // raw: true evita que un CSV convierta códigos en números (y pierda ceros iniciales).
+    const libro = XLSX.read(buffer, { type: 'array', raw: true });
+    const hoja = libro.Sheets[libro.SheetNames[0]];
+    return XLSX.utils.sheet_to_json(hoja, { defval: '', raw: true });
+  }
+
+  async function importar(confirmar) {
+    let filas;
+    try { filas = await leerArchivo(); }
+    catch (e) { $('salida').textContent = e.message; return; }
+    await llamar(confirmar ? 'productosImportarConfirmar' : 'productosImportarRevisar',
+      { filas: filas, actualizarExistentes: $('actualizar').checked });
+  }
+
+  async function descargarPlantilla() {
+    const r = await llamar('productosPlantilla');
+    if (!r || !r.ok) return;
+    const encabezados = r.data.columnas.map(c => c.etiqueta);
+    const hoja = XLSX.utils.json_to_sheet([r.data.ejemplo], { header: encabezados });
+    const libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, hoja, 'Productos');
+    XLSX.writeFile(libro, 'plantilla-productos-jakthapiri.xlsx');
   }
 
   async function iniciar() {
