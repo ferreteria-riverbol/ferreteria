@@ -18,7 +18,7 @@
 </head>
 <body>
   <h1>Jakthapiri — Prueba de la API</h1>
-  <p>Página solo para comprobar la etapa 2. No guarda contraseñas.</p>
+  <p>Página para probar la API mientras se construye la página definitiva. No guarda contraseñas ni tokens.</p>
 
   <label>URL de la aplicación web (termina en /exec)</label>
   <input id="url" placeholder="https://script.google.com/macros/s/.../exec">
@@ -36,6 +36,16 @@
   </div>
 
   <div class="estado" id="estado">Sin sesión.</div>
+
+  <h2 style="font-size:16px;margin-top:28px">Consola</h2>
+  <p style="font-size:13px;color:#5f6368">Elige una acción: se carga un ejemplo de datos. Cambia los valores (por ejemplo, los id que veas en "usuariosListar") y pulsa Enviar.</p>
+  <label>Acción</label>
+  <select id="accion" onchange="cargarEjemplo()" style="width:100%;padding:8px;font-size:14px;margin-top:4px"></select>
+  <label>Datos (JSON)</label>
+  <textarea id="datos" rows="8" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:13px;padding:8px;margin-top:4px"></textarea>
+  <div class="botones"><button onclick="enviarConsola()">Enviar</button></div>
+
+  <h2 style="font-size:16px;margin-top:28px">Respuesta</h2>
   <pre id="salida"></pre>
 
 <script>
@@ -43,6 +53,35 @@
   const $ = id => document.getElementById(id);
 
   try { $('url').value = localStorage.getItem('jk_url') || ''; } catch (e) {}
+
+  const EJEMPLOS = {
+    cambiarMiClave: { claveActual: '', claveNueva: '' },
+    usuariosListar: { incluirInactivos: true },
+    usuarioCrear: { usuario: 'admin.norte', nombre: 'Administrador Norte', email: '', rol: 'ADMINISTRADOR', clave: 'temporal123' },
+    'usuarioCrear (hijo)': { usuario: 'ventas1', nombre: 'Vendedor 1', email: '', rol: 'USUARIO', clave: 'temporal123', id_admin_padre: 'USR-...' },
+    usuarioEditar: { id: 'USR-...', nombre: 'Nuevo nombre', email: 'correo@ejemplo.com' },
+    usuarioCambiarEstado: { id: 'USR-...', activo: false },
+    usuarioRestablecerClave: { id: 'USR-...', claveNueva: 'temporal456' }
+  };
+  Object.keys(EJEMPLOS).forEach(k => {
+    const o = document.createElement('option');
+    o.value = k; o.textContent = k;
+    $('accion').appendChild(o);
+  });
+  function cargarEjemplo() {
+    $('datos').value = JSON.stringify(EJEMPLOS[$('accion').value], null, 2);
+  }
+  cargarEjemplo();
+
+  async function enviarConsola() {
+    let datos;
+    try { datos = JSON.parse($('datos').value || '{}'); }
+    catch (e) { $('salida').textContent = 'Los datos no son un JSON válido: ' + e.message; return; }
+    const accion = $('accion').value.split(' ')[0];
+    const r = await llamar(accion, datos);
+    if (accion === 'cambiarMiClave') $('datos').value = JSON.stringify(EJEMPLOS.cambiarMiClave, null, 2);
+    return r;
+  }
 
   async function llamar(accion, datos) {
     const url = $('url').value.trim();
@@ -69,7 +108,8 @@
     $('clave').value = '';
     if (r && r.ok) {
       token = r.data.token;
-      $('estado').textContent = 'Sesión iniciada como ' + r.data.usuario.nombre + ' (' + r.data.usuario.rol + ').';
+      $('estado').textContent = 'Sesión iniciada como ' + r.data.usuario.nombre + ' (' + r.data.usuario.rol + ').' +
+        (r.data.debe_cambiar_clave ? ' Debe cambiar su contraseña: usa cambiarMiClave en la consola.' : '');
     }
   }
 
