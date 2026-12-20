@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jakthapiri — Prueba de la API</title>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; max-width: 640px; margin: 24px auto; padding: 0 16px; color: #202124; }
+  h1 { font-size: 20px; }
+  label { display: block; margin-top: 12px; font-weight: 600; font-size: 14px; }
+  input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 14px; margin-top: 4px; }
+  .botones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  button { padding: 8px 14px; font-size: 14px; border: 1px solid #1a73e8; background: #1a73e8; color: #fff; border-radius: 4px; cursor: pointer; }
+  button.sec { background: #fff; color: #1a73e8; }
+  pre { background: #f1f3f4; padding: 12px; border-radius: 4px; white-space: pre-wrap; word-break: break-word; min-height: 60px; font-size: 13px; }
+  .estado { margin-top: 16px; font-size: 14px; }
+</style>
+</head>
+<body>
+  <h1>Jakthapiri — Prueba de la API</h1>
+  <p>Página solo para comprobar la etapa 2. No guarda contraseñas.</p>
+
+  <label>URL de la aplicación web (termina en /exec)</label>
+  <input id="url" placeholder="https://script.google.com/macros/s/.../exec">
+
+  <label>Usuario</label>
+  <input id="usuario" autocomplete="username">
+  <label>Contraseña</label>
+  <input id="clave" type="password" autocomplete="current-password">
+
+  <div class="botones">
+    <button class="sec" onclick="llamar('ping')">1. Probar conexión</button>
+    <button onclick="iniciar()">2. Iniciar sesión</button>
+    <button class="sec" onclick="llamar('sesion')">3. Ver mi sesión</button>
+    <button class="sec" onclick="cerrar()">4. Cerrar sesión</button>
+  </div>
+
+  <div class="estado" id="estado">Sin sesión.</div>
+  <pre id="salida"></pre>
+
+<script>
+  let token = null;
+  const $ = id => document.getElementById(id);
+
+  try { $('url').value = localStorage.getItem('jk_url') || ''; } catch (e) {}
+
+  async function llamar(accion, datos) {
+    const url = $('url').value.trim();
+    if (!url) { $('salida').textContent = 'Pega primero la URL de la aplicación web.'; return null; }
+    try { localStorage.setItem('jk_url', url); } catch (e) {}
+    $('salida').textContent = 'Enviando "' + accion + '"...';
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ accion: accion, token: token, datos: datos || {} })
+      });
+      const json = await resp.json();
+      $('salida').textContent = JSON.stringify(json, null, 2);
+      return json;
+    } catch (err) {
+      $('salida').textContent = 'No se pudo conectar: ' + err.message;
+      return null;
+    }
+  }
+
+  async function iniciar() {
+    const r = await llamar('login', { usuario: $('usuario').value, clave: $('clave').value });
+    $('clave').value = '';
+    if (r && r.ok) {
+      token = r.data.token;
+      $('estado').textContent = 'Sesión iniciada como ' + r.data.usuario.nombre + ' (' + r.data.usuario.rol + ').';
+    }
+  }
+
+  async function cerrar() {
+    const r = await llamar('logout');
+    if (r && r.ok) { token = null; $('estado').textContent = 'Sin sesión.'; }
+  }
+</script>
+</body>
+</html>
