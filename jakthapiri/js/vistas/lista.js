@@ -26,6 +26,23 @@ class EditorLista {
     this.recalcularLuego = conRetardo(() => this.recalcular(), 700);
     this.cargarDatos(datos);
     ctx.hayCambios = () => this.sucio;
+    this.productos = null;
+    if (this.editable) this.cargarProductos();
+  }
+
+  /** Carga el catálogo completo una vez, para que la búsqueda sea instantánea. */
+  async cargarProductos() {
+    try {
+      let pagina = 1, todos = [], r;
+      do {
+        r = await api('productosListar', { pagina, porPagina: 500 }, { silencioso: true });
+        todos = todos.concat(r.productos);
+        pagina++;
+      } while (pagina <= r.paginas);
+      this.productos = todos.map(p => Object.assign(p, {
+        _texto: normalizar([p.codigo, p.nombre, p.marca, p.categoria, p.barras_unidad, p.barras_paquete, p.barras_caja].join(' '))
+      }));
+    } catch (err) { this.productos = null; }
   }
 
   /* ---------- Estado ---------- */
@@ -37,13 +54,16 @@ class EditorLista {
     const l = d.lista;
     this.cab = {
       nombre: l.nombre, proveedor: l.proveedor, pais_origen: l.pais_origen, fecha: l.fecha, moneda_compra: l.moneda_compra,
-      metodo_reparto: l.metodo_reparto, margen_tipo: l.margen_tipo, margen_valor: numEditable(l.margen_valor), notas: l.notas
+      metodo_reparto: l.metodo_reparto, margen_tipo: l.margen_tipo, margen_valor: numEditable(l.margen_valor), notas: l.notas,
+      calculo_automatico: !!l.calculo_automatico
     };
+    this.desactualizado = false;
     this.tasas = {};
     Object.keys(l.tasas || {}).forEach(m => { this.tasas[m] = numEditable(l.tasas[m].usada); });
     this.items = d.items.map(it => ({
       id_producto: it.id_producto, codigo: it.codigo, nombre: it.nombre, marca: it.marca, unidad: it.unidad,
-      cajas: numEditable(it.cajas), unid_caja: numEditable(it.unid_caja),
+      cantidad_por: it.cantidad_por || 'CAJA', cantidad: numEditable(it.cantidad !== undefined && it.cantidad !== '' ? it.cantidad : it.cajas),
+      moneda_precio: it.moneda_precio || l.moneda_compra, unid_caja: numEditable(it.unid_caja),
       peso_caja_kg: numEditable(it.peso_caja_kg), volumen_caja_m3: numEditable(it.volumen_caja_m3),
       precio: numEditable(it.precio), precio_por: it.precio_por || 'UNIDAD',
       margen_tipo: it.margen_tipo || '', margen_valor: numEditable(it.margen_valor),
@@ -71,7 +91,8 @@ class EditorLista {
       cabecera: Object.assign({}, this.cab),
       tasas: tasas,
       items: this.items.map(it => ({
-        id_producto: it.id_producto, cajas: it.cajas, unid_caja: it.unid_caja, precio: it.precio, precio_por: it.precio_por,
+        id_producto: it.id_producto, cantidad_por: it.cantidad_por, cantidad: it.cantidad, unid_caja: it.unid_caja,
+        moneda_precio: it.moneda_precio, precio: it.precio, precio_por: it.precio_por,
         peso_caja_kg: it.peso_caja_kg, volumen_caja_m3: it.volumen_caja_m3,
         margen_tipo: it.margen_tipo, margen_valor: it.margen_tipo ? it.margen_valor : '', precio_mercado_bob: it.precio_mercado_bob
       })),
@@ -89,7 +110,23 @@ class EditorLista {
     this.sucio = true;
     this.actualizarIndicadorGuardado();
     if (estructura) { this.dibujarItems(); this.dibujarGastos(); }
-    this.recalcularLuego();
+    if (this.cab.calculo_automatico) {
+      this.recalcularLuego();
+    } else {
+      this.desactualizado = true;
+      this.marcarDesactualizado();
+    }
+  }
+
+  /** Atenúa los resultados cuando hay cambios que todavía no se calcularon (cálculo manual). */
+  marcarDesactualizado() {
+    this.contenedor.classList.toggle('resultados-viejos', this.desactualizado);
+    if (this.avisoCalcular) this.avisoCalcular.classList.toggle('oculto', !this.desactualizado);
+  }
+
+  async calcularAhora() {
+    this.recalcularLuego.cancelar();
+    await this.recalcular();
   }
 
   async recalcular() {
@@ -104,6 +141,8 @@ class EditorLista {
       this.comparacion = r.comparacion;
       this.resItems = r.calculo.items;
       this.resGastos = r.calculo.gastos;
+      this.desactualizado = false;
+      this.marcarDesactualizado();
     } catch (err) {
       if (n !== this.secuencia) return;
       this.errorCalculo = err.message;
@@ -138,6 +177,7 @@ class EditorLista {
     this.spinner = h('span', { class: 'chico suave oculto' }, h('span', { class: 'girando' }), ' calculando…');
     const botones = [];
     if (this.editable) {
+      botones.push(botonAccion('Calcular', '', () => this.calcularAhora()));
       botones.push(botonAccion('Guardar', 'primario', () => this.guardar()));
       botones.push(botonAccion('Cerrar lista', '', () => this.cerrarLista()));
     }
@@ -151,6 +191,7 @@ class EditorLista {
       h('h1', null, h('span', { class: 'mono' }, l.id), ' · ', l.nombre),
       etiqueta(l.estado),
       this.indicadorGuardado, this.spinner,
+      this.avisoCalcular = h('span', { class: 'etiqueta BORRADOR oculto' }, 'Pulsa Calcular para ver los resultados'),
       h('div', { class: 'espacio' }),
       h('div', { class: 'fila no-imprimir' }, botones));
     this.actualizarIndicadorGuardado();
@@ -212,7 +253,17 @@ class EditorLista {
         h('label', { class: 'campo' }, h('span', null, 'Método de reparto'), metodo, ayudaMetodo),
         h('label', { class: 'campo' }, h('span', null, 'Margen mínimo de la lista'), margenTipo,
           enlazar(entradaNumero(this.cab.margen_valor, { disabled: dis }), 'margen_valor'), ayudaMargen),
-        campo('Notas', enlazar(h('textarea', { disabled: dis, rows: 2 }, this.cab.notas || ''), 'notas'), null, 'ancho-2')));
+        campo('Notas', enlazar(h('textarea', { disabled: dis, rows: 2 }, this.cab.notas || ''), 'notas'), null, 'ancho-2'),
+        h('label', { class: 'campo' }, h('span', null, 'Cálculo'),
+          h('label', { class: 'check' }, (() => {
+            const cb = h('input', { type: 'checkbox', checked: this.cab.calculo_automatico, disabled: dis });
+            cb.addEventListener('change', () => {
+              this.cab.calculo_automatico = cb.checked;
+              this.cambio(false);
+            });
+            return cb;
+          })(), 'Calcular automáticamente al cambiar datos'),
+          h('span', { class: 'ayuda' }, 'Si está apagado, usa el botón "Calcular". Guardar siempre calcula.'))));
   }
 
   /* ---------- Tipos de cambio ---------- */
@@ -223,6 +274,7 @@ class EditorLista {
     const usadas = {};
     usadas[this.cab.moneda_compra] = true;
     this.gastos.forEach(g => { usadas[g.moneda] = true; });
+    this.items.forEach(it => { usadas[it.moneda_precio] = true; });
     Object.keys(l.tasas || {}).forEach(m => {
       const t = l.tasas[m];
       if (Math.abs(parseNum(this.tasas[m]) - t.sugerida) > 1e-9) usadas[m] = true;
@@ -286,21 +338,56 @@ class EditorLista {
   dibujarItems() {
     const dis = !this.editable;
     this.refsItems = [];
-    const moneda = this.cab.moneda_compra;
+    const c = this.ctx.catalogos;
     const mostrarCaja = this.mostrarCaja || false;
+    const monedas = c.monedas.map(m => ({ valor: m.codigo, texto: m.codigo }));
 
     const filas = this.items.map((it, i) => {
-      const enlazar = (control, campoItem, evento = 'input') => {
-        control.addEventListener(evento, () => { it[campoItem] = control.value; this.cambio(false); });
+      const enlazar = (control, campoItem, evento = 'input', despues) => {
+        control.addEventListener(evento, () => { it[campoItem] = control.value; if (despues) despues(); this.cambio(false); });
         return control;
       };
-      const precioPor = selector([{ valor: 'UNIDAD', texto: 'Unidad' }, { valor: 'CAJA', texto: 'Caja' }], it.precio_por, { disabled: dis });
+      const refs = {
+        conversion: h('div', { class: 'chico suave' }),
+        compra: h('td', { class: 'num col-res' }), gasto: h('td', { class: 'num col-res' }),
+        costo: h('td', { class: 'num col-res col-destacada' }), margen: h('td', { class: 'num col-res' }),
+        caja: h('td', { class: 'num col-res' }), error: h('span')
+      };
+      const pintarConversion = () => {
+        const n = parseNum(it.cantidad), u = parseNum(it.unid_caja);
+        if (isNaN(n) || isNaN(u) || u <= 0) { refs.conversion.textContent = ''; return; }
+        refs.conversion.textContent = it.cantidad_por === 'UNIDAD'
+          ? '= ' + fmtCorto(n / u) + ' cajas'
+          : '= ' + fmt(n * u, 0) + ' unidades';
+      };
+      const cantidadPor = selector([{ valor: 'CAJA', texto: 'Cajas' }, { valor: 'UNIDAD', texto: 'Unidades' }], it.cantidad_por, { disabled: dis });
+      const cantidad = entradaNumero(it.cantidad, { disabled: dis, style: { width: '70px' } });
+      cantidadPor.addEventListener('change', () => {
+        // Al cambiar de cajas a unidades (o al revés) se convierte la cantidad escrita.
+        const n = parseNum(it.cantidad), u = parseNum(it.unid_caja);
+        if (!isNaN(n) && u > 0) {
+          const nuevo = cantidadPor.value === 'UNIDAD' ? n * u : n / u;
+          it.cantidad = numEditable(Number.isInteger(nuevo) ? nuevo : Math.round(nuevo));
+          cantidad.value = it.cantidad;
+        }
+        it.cantidad_por = cantidadPor.value;
+        pintarConversion();
+        this.cambio(false);
+      });
+      enlazar(cantidad, 'cantidad', 'input', pintarConversion);
+      const unidCaja = enlazar(entradaNumero(it.unid_caja, { disabled: dis, style: { width: '64px' } }), 'unid_caja', 'input', pintarConversion);
+      pintarConversion();
+
+      const monedaPrecio = selector(monedas, it.moneda_precio, { disabled: dis, title: 'Moneda del precio. En BOB no se convierte.' });
+      enlazar(monedaPrecio, 'moneda_precio', 'change', () => this.dibujarTasas());
+      const precioPor = selector([{ valor: 'UNIDAD', texto: 'por unidad' }, { valor: 'CAJA', texto: 'por caja' }], it.precio_por, { disabled: dis });
       enlazar(precioPor, 'precio_por', 'change');
 
-      const margenValor = entradaNumero(it.margen_valor, { disabled: dis, style: { width: '70px' }, class: 'num' + (it.margen_tipo ? '' : ' oculto') });
+      const margenValor = entradaNumero(it.margen_valor, { disabled: dis, style: { width: '64px' }, class: 'num' + (it.margen_tipo ? '' : ' oculto') });
       enlazar(margenValor, 'margen_valor');
-      const margenTipo = selector([{ valor: '', texto: 'De la lista' }].concat(this.ctx.catalogos.tiposMargen.map(t => ({ valor: t, texto: NOMBRES_MARGEN[t] }))),
-        it.margen_tipo, { disabled: dis, style: { minWidth: '130px' }, title: it.margen_tipo ? AYUDA_MARGEN[it.margen_tipo] : 'Usa el margen de la lista' });
+      const corto = { RECARGO: 'Recargo %', MARGEN: 'Margen %', MONTO: 'Monto Bs', MANUAL: 'Manual' };
+      const margenTipo = selector([{ valor: '', texto: 'De la lista' }].concat(c.tiposMargen.map(t => ({ valor: t, texto: corto[t] || NOMBRES_MARGEN[t] }))),
+        it.margen_tipo, { disabled: dis, style: { minWidth: '110px' }, title: it.margen_tipo ? AYUDA_MARGEN[it.margen_tipo] : 'Usa el margen de la lista' });
       margenTipo.addEventListener('change', () => {
         it.margen_tipo = margenTipo.value;
         margenTipo.title = it.margen_tipo ? AYUDA_MARGEN[it.margen_tipo] : 'Usa el margen de la lista';
@@ -309,39 +396,43 @@ class EditorLista {
         this.cambio(false);
       });
 
-      const refs = {
-        unidades: h('td', { class: 'num' }), compra: h('td', { class: 'num col-res' }), gasto: h('td', { class: 'num col-res' }),
-        costo: h('td', { class: 'num col-res col-destacada' }), margen: h('td', { class: 'num col-res' }),
-        caja: h('td', { class: 'num col-res' }), factor: h('td', { class: 'num col-res' }), error: h('span')
-      };
       const fila = h('tr', null,
         h('td', { class: 'suave' }, String(i + 1), ' ', refs.error),
         h('td', { class: 'mono' }, it.codigo),
         h('td', null, h('div', null, it.nombre), h('div', { class: 'chico suave' }, [it.marca, it.unidad].filter(Boolean).join(' · '))),
-        h('td', null, enlazar(entradaNumero(it.cajas, { disabled: dis, style: { width: '64px' } }), 'cajas')),
-        h('td', null, enlazar(entradaNumero(it.unid_caja, { disabled: dis, style: { width: '64px' } }), 'unid_caja')),
-        refs.unidades,
-        h('td', null, enlazar(entradaNumero(it.precio, { disabled: dis, style: { width: '90px' } }), 'precio')),
-        h('td', null, precioPor),
+        h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } }, cantidad, cantidadPor), refs.conversion),
+        h('td', null, unidCaja),
+        h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } },
+          enlazar(entradaNumero(it.precio, { disabled: dis, style: { width: '84px' } }), 'precio'), monedaPrecio), precioPor),
         mostrarCaja ? h('td', null, enlazar(entradaNumero(it.peso_caja_kg, { disabled: dis, style: { width: '70px' } }), 'peso_caja_kg')) : null,
         mostrarCaja ? h('td', null, enlazar(entradaNumero(it.volumen_caja_m3, { disabled: dis, style: { width: '80px' } }), 'volumen_caja_m3')) : null,
-        h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap' } }, margenTipo, margenValor)),
-        refs.compra, refs.gasto, refs.costo, refs.margen, refs.caja, refs.factor,
-        h('td', null, enlazar(entradaNumero(it.precio_mercado_bob, { disabled: dis, style: { width: '90px' }, placeholder: 'opcional' }), 'precio_mercado_bob')),
-        this.editable ? h('td', { class: 'no-imprimir' }, h('button', {
-          class: 'boton chico peligro icono', type: 'button', title: 'Quitar de la lista',
-          onclick: () => this.quitarItem(i)
-        }, '✕')) : null);
+        h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } }, margenTipo, margenValor)),
+        refs.compra, refs.gasto, refs.costo, refs.margen, refs.caja,
+        h('td', null, enlazar(entradaNumero(it.precio_mercado_bob, { disabled: dis, style: { width: '84px' }, placeholder: 'opcional' }), 'precio_mercado_bob')),
+        h('td', { class: 'no-imprimir' }, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } },
+          h('button', { class: 'boton chico', type: 'button', title: 'Ver cómo se calculó', onclick: () => this.verDesglose(i) }, 'Ver'),
+          this.editable ? h('button', { class: 'boton chico peligro icono', type: 'button', title: 'Quitar de la lista', onclick: () => this.quitarItem(i) }, '✕') : null)));
       this.refsItems.push(Object.assign(refs, { fila }));
       return fila;
     });
+
+    this.pieItems = {
+      unidades: h('td', { class: 'num' }), compra: h('td', { class: 'num' }), gasto: h('td', { class: 'num' }),
+      costo: h('td', { class: 'num col-destacada' }), margen: h('td', { class: 'num' })
+    };
+    const p = this.pieItems;
+    const pie = h('tfoot', null, h('tr', null,
+      h('td', { colspan: 3 }, 'Totales del pedido'),
+      p.unidades, h('td'), h('td'),
+      mostrarCaja ? h('td') : null, mostrarCaja ? h('td') : null, h('td'),
+      p.compra, p.gasto, p.costo, p.margen, h('td'), h('td'), h('td', { class: 'no-imprimir' })));
 
     const buscador = this.editable ? this.crearBuscador() : null;
     const toggleCaja = h('label', { class: 'check no-imprimir' },
       h('input', { type: 'checkbox', checked: mostrarCaja, onchange: e => { this.mostrarCaja = e.target.checked; this.dibujarItems(); this.actualizarResultados(); } }),
       'Mostrar peso y volumen de la caja');
 
-    agregar(vaciar(this.zonaItems), 
+    agregar(vaciar(this.zonaItems),
       h('div', { class: 'tarjeta-titulo' },
         h('h2', null, 'Productos (' + this.items.length + ')'),
         buscador,
@@ -350,42 +441,56 @@ class EditorLista {
         toggleCaja),
       this.items.length ? h('div', { class: 'tabla-contenedor' }, h('table', null,
         h('thead', null, h('tr', null,
-          h('th', null, '#'), h('th', null, 'Código'), h('th', null, 'Producto'), h('th', null, 'Cajas'), h('th', null, 'Unid./caja'),
-          h('th', { class: 'num' }, 'Unidades'), h('th', null, 'Precio (' + moneda + ')'), h('th', null, 'Precio por'),
+          h('th', null, '#'), h('th', null, 'Código'), h('th', null, 'Producto'), h('th', null, 'Cantidad'), h('th', null, 'Unid./caja'),
+          h('th', null, 'Precio de compra'),
           mostrarCaja ? h('th', null, 'Peso caja (kg)') : null, mostrarCaja ? h('th', null, 'Vol. caja (m³)') : null,
           h('th', null, 'Margen'),
-          h('th', { class: 'num col-res' }, 'Compra/u (Bs)'), h('th', { class: 'num col-res' }, 'Gasto/u (Bs)'),
-          h('th', { class: 'num col-res col-destacada' }, 'Costo/u (Bs)'), h('th', { class: 'num col-res' }, 'Con margen (Bs)'),
-          h('th', { class: 'num col-res' }, 'Costo caja (Bs)'), h('th', { class: 'num col-res' }, 'Factor'),
-          h('th', null, 'Mercado (Bs)'), this.editable ? h('th', { class: 'no-imprimir' }) : null)),
-        h('tbody', null, filas)))
-        : h('div', { class: 'tabla-vacia' }, this.editable ? 'Busca un producto del catálogo para agregarlo a la lista.' : 'La lista no tiene productos.'));
+          h('th', { class: 'num col-res' }, 'Compra/u (Bs)'), h('th', { class: 'num col-res', title: 'Gastos de importación que carga cada unidad' }, 'Gastos/u (Bs)'),
+          h('th', { class: 'num col-res col-destacada' }, 'Costo/u (Bs)'), h('th', { class: 'num col-res' }, 'Con margen/u (Bs)'),
+          h('th', { class: 'num col-res' }, 'Costo por caja (Bs)'),
+          h('th', null, 'Mercado (Bs)'), h('th', { class: 'no-imprimir' }))),
+        h('tbody', null, filas), pie))
+        : h('div', { class: 'tabla-vacia' }, this.editable ? 'Busca un producto del catálogo para agregarlo a la lista.' : 'La lista no tiene productos.'),
+      this.items.length ? h('p', { class: 'chico suave', style: { margin: '8px 0 0' } },
+        'Gastos/u: cuánto suma a cada unidad el reparto de los gastos (el % es el aumento sobre el precio de compra). Pulsa "Ver" para el detalle de cada producto.') : null);
   }
 
   crearBuscador() {
-    const input = entrada('', { placeholder: 'Agregar producto: busca por código, nombre o marca…', autocomplete: 'off' });
+    const input = entrada('', { placeholder: 'Agregar producto: escribe código, nombre o marca…', autocomplete: 'off' });
     const resultados = h('div', { class: 'resultados oculto' });
     let enfocado = -1;
     let botones = [];
     const cerrar = () => { resultados.classList.add('oculto'); enfocado = -1; };
-    const buscar = conRetardo(async () => {
-      const texto = input.value.trim();
-      if (texto.length < 2) { cerrar(); return; }
+    const mostrar = lista => {
+      const yaEstan = {};
+      this.items.forEach(it => { yaEstan[it.id_producto] = true; });
+      botones = lista.map(p => h('button', {
+        type: 'button', disabled: yaEstan[p.id],
+        onmousedown: e => e.preventDefault(),
+        onclick: () => { this.agregarItem(p); input.value = ''; cerrar(); }
+      }, h('span', { class: 'mono fuerte' }, p.codigo), ' — ', p.nombre,
+        h('span', { class: 'chico suave' }, ' · ' + [p.marca, p.unid_caja + ' unid./caja'].filter(Boolean).join(' · ') + (yaEstan[p.id] ? ' · ya está en la lista' : ''))));
+      agregar(vaciar(resultados), botones.length ? botones : h('div', { class: 'tabla-vacia' }, 'Sin resultados. Puedes crear el producto con "+ Producto nuevo".'));
+      resultados.classList.remove('oculto');
+      enfocado = -1;
+    };
+    const buscarEnServidor = conRetardo(async texto => {
       try {
-        const r = await api('productosListar', { texto, porPagina: 10 }, { silencioso: true });
-        const yaEstan = {};
-        this.items.forEach(it => { yaEstan[it.id_producto] = true; });
-        botones = r.productos.map(p => h('button', {
-          type: 'button', disabled: yaEstan[p.id],
-          onclick: () => { this.agregarItem(p); input.value = ''; cerrar(); }
-        }, h('span', { class: 'mono fuerte' }, p.codigo), ' — ', p.nombre,
-          h('span', { class: 'chico suave' }, ' · ' + [p.marca, p.unid_caja + ' unid./caja'].filter(Boolean).join(' · ') + (yaEstan[p.id] ? ' · ya está en la lista' : ''))));
-        agregar(vaciar(resultados), botones.length ? botones : h('div', { class: 'tabla-vacia' }, 'Sin resultados. Puedes crear el producto con "+ Producto nuevo".'));
-        resultados.classList.remove('oculto');
-        enfocado = -1;
+        const r = await api('productosListar', { texto, porPagina: 12 }, { silencioso: true });
+        if (input.value.trim() === texto) mostrar(r.productos);
       } catch (err) { avisoError(err); }
     }, 300);
-    input.addEventListener('input', buscar);
+    input.addEventListener('input', () => {
+      const texto = input.value.trim();
+      if (!texto) { cerrar(); return; }
+      if (this.productos) {
+        // Búsqueda instantánea en el catálogo ya cargado.
+        const palabras = normalizar(texto).split(' ').filter(Boolean);
+        mostrar(this.productos.filter(p => palabras.every(w => p._texto.indexOf(w) !== -1)).slice(0, 12));
+      } else if (texto.length >= 2) {
+        buscarEnServidor(texto);
+      }
+    });
     input.addEventListener('keydown', e => {
       const disponibles = botones.filter(b => !b.disabled);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -399,15 +504,16 @@ class EditorLista {
         else if (disponibles.length === 1) disponibles[0].click();
       } else if (e.key === 'Escape') cerrar();
     });
-    input.addEventListener('blur', () => setTimeout(cerrar, 200));
+    input.addEventListener('blur', () => setTimeout(cerrar, 150));
     return h('div', { class: 'buscador no-imprimir' }, input, resultados);
   }
 
   agregarItem(p) {
     this.items.push({
       id_producto: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, unidad: p.unidad,
-      cajas: '1', unid_caja: numEditable(p.unid_caja), peso_caja_kg: numEditable(p.peso_caja_kg), volumen_caja_m3: numEditable(p.volumen_caja_m3),
-      precio: '', precio_por: 'UNIDAD', margen_tipo: '', margen_valor: '', precio_mercado_bob: ''
+      cantidad_por: 'CAJA', cantidad: '1', unid_caja: numEditable(p.unid_caja),
+      peso_caja_kg: numEditable(p.peso_caja_kg), volumen_caja_m3: numEditable(p.volumen_caja_m3),
+      moneda_precio: this.cab.moneda_compra, precio: '', precio_por: 'UNIDAD', margen_tipo: '', margen_valor: '', precio_mercado_bob: ''
     });
     this.resItems.push(null);
     this.cambio(true);
@@ -417,6 +523,8 @@ class EditorLista {
       if (campos[0]) campos[0].select();
       ultima.fila.scrollIntoView({ block: 'nearest' });
     }
+    const buscador = this.zonaItems.querySelector('.buscador input');
+    if (buscador && this.productos) setTimeout(() => { if (ultima) { const c = ultima.fila.querySelector('input'); if (c) c.focus(); } }, 0);
   }
 
   async quitarItem(i) {
@@ -556,7 +664,9 @@ class EditorLista {
         h('thead', null, h('tr', null, h('th', null, 'Gasto'), h('th', null, 'Descripción'), h('th', null, 'Moneda'), h('th', null, 'Monto'),
           h('th', null, 'Tipo de cambio'), h('th', { class: 'num col-res' }, 'Monto (Bs)'), h('th', null, 'Aplica a'), h('th', null, 'Reparto'),
           h('th', null, 'Estado'), h('th', { class: 'no-imprimir' }))),
-        h('tbody', null, filas)))
+        h('tbody', null, filas),
+        h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, 'Total de gastos de importación'),
+          this.pieGastos = h('td', { class: 'num' }), h('td', { colspan: 4 })))))
         : h('div', { class: 'tabla-vacia' }, 'Sin gastos todavía: flete, seguro, despachante, aranceles, transporte, etc.'),
       h('p', { class: 'chico suave', style: { margin: '8px 0 0' } },
         'El tipo de cambio vacío usa el de la lista. Los impuestos y aranceles se registran como un gasto más.'));
@@ -648,38 +758,106 @@ class EditorLista {
   /* ---------- Resultados ---------- */
 
   actualizarResultados() {
-    const moneda = this.cab.moneda_compra;
+    let totCompra = 0, totGasto = 0, totCosto = 0, totMargen = 0, totUnid = 0, completo = true;
     (this.refsItems || []).forEach((refs, i) => {
       const r = this.resItems[i];
-      const it = this.items[i];
-      const textoMoneda = v => (v === null || v === undefined ? null : h('div', { class: 'chico suave' }, fmt(v) + ' ' + moneda));
-      const poner = (celda, principal, secundaria) => { agregar(vaciar(celda), principal, secundaria || ''); };
+      const poner = (celda, principal, secundaria) => { agregar(vaciar(celda), principal, secundaria || null); };
+      const chico = texto => h('div', { class: 'chico suave' }, texto);
       if (!r) {
-        ['compra', 'gasto', 'costo', 'margen', 'caja', 'factor'].forEach(k => poner(refs[k], '…'));
-        refs.unidades.textContent = fmt(parseNum(it.cajas) * parseNum(it.unid_caja), 0);
+        completo = false;
+        ['compra', 'gasto', 'costo', 'margen', 'caja'].forEach(k => poner(refs[k], '…'));
         vaciar(refs.error);
         refs.fila.classList.remove('con-error');
         return;
       }
-      refs.unidades.textContent = fmt(r.unidades, 0);
-      poner(refs.compra, fmt(r.compra_unit_bob));
-      poner(refs.gasto, fmt(r.gasto_unit_bob));
-      poner(refs.costo, fmt(r.costo_unit_bob), textoMoneda(r.costo_unit_moneda));
+      const moneda = r.moneda_precio;
+      poner(refs.compra, fmt(r.compra_unit_bob), moneda && moneda !== this.lista.monedaBase && r.tasa_precio
+        ? chico(fmt(r.precio_unit_moneda) + ' ' + moneda + ' × ' + fmt(r.tasa_precio, 4)) : chico('sin conversión'));
+      poner(refs.gasto, fmt(r.gasto_unit_bob), r.aumento_pct === null || r.aumento_pct === undefined ? null : chico('+' + fmt(r.aumento_pct, 1) + ' %'));
+      poner(refs.costo, fmt(r.costo_unit_bob), moneda && moneda !== this.lista.monedaBase && r.costo_unit_moneda !== null ? chico(fmt(r.costo_unit_moneda) + ' ' + moneda) : null);
       poner(refs.margen, fmt(r.costo_margen_bob),
-        r.margen_tipo === 'MANUAL' && r.recargo_equivalente !== null ? h('div', { class: 'chico suave' }, '= ' + fmt(r.recargo_equivalente, 1) + ' %') : textoMoneda(r.costo_margen_moneda));
-      poner(refs.caja, fmt(r.costo_caja_bob));
-      poner(refs.factor, r.factor_importacion === null ? '—' : fmt(r.factor_importacion, 3));
+        r.margen_tipo === 'MANUAL' && r.recargo_equivalente !== null ? chico('= ' + fmt(r.recargo_equivalente, 1) + ' %')
+          : chico(etiquetaMargen(r)));
+      poner(refs.caja, fmt(r.costo_caja_bob), r.costo_margen_caja_bob !== null && r.costo_margen_caja_bob !== undefined ? chico('con margen ' + fmt(r.costo_margen_caja_bob)) : null);
       const errores = r.errores || [];
-      agregar(vaciar(refs.error), errores.length ? h('span', { class: 'icono-error', title: errores.join('\n') }, '⚠') : '');
+      agregar(vaciar(refs.error), errores.length ? h('span', { class: 'icono-error', title: errores.join('\n') }, '⚠') : null);
       refs.fila.classList.toggle('con-error', errores.length > 0);
+      totUnid += r.unidades || 0;
+      totCompra += (r.compra_unit_bob || 0) * (r.unidades || 0);
+      totGasto += r.gasto_asignado_bob || 0;
+      totCosto += (r.costo_unit_bob || 0) * (r.unidades || 0);
+      totMargen += (r.costo_margen_bob || 0) * (r.unidades || 0);
     });
+    if (this.pieItems && this.items.length) {
+      const p = this.pieItems;
+      const total = (celda, v, nota) => agregar(vaciar(celda), completo ? fmt(v) : '…', h('div', { class: 'chico suave' }, nota));
+      agregar(vaciar(p.unidades), completo ? fmt(totUnid, 0) : '…', h('div', { class: 'chico suave' }, 'unidades'));
+      total(p.compra, totCompra, 'total compra');
+      total(p.gasto, totGasto, 'total gastos');
+      total(p.costo, totCosto, 'costo total');
+      total(p.margen, totMargen, 'total con margen');
+    }
+    let totalGastos = 0, gastosCompletos = true;
     (this.refsGastos || []).forEach((refs, i) => {
       const r = this.resGastos[i];
       refs.montoBob.textContent = r ? fmt(r.monto_bob) : '…';
       refs.error.textContent = r && r.error ? r.error : '';
+      if (r) totalGastos += r.monto_bob || 0; else gastosCompletos = false;
     });
+    if (this.pieGastos) this.pieGastos.textContent = gastosCompletos ? fmt(totalGastos) : '…';
     this.dibujarResumen();
     this.dibujarComparacion();
+    this.marcarDesactualizado();
+  }
+
+  /** Ventana con el detalle del cálculo de un producto. */
+  verDesglose(i) {
+    const it = this.items[i];
+    const r = this.resItems[i];
+    if (!r) { aviso('Primero pulsa "Calcular".', 'error'); return; }
+    const moneda = r.moneda_precio;
+    const base = this.lista.monedaBase;
+    const linea = (rotulo, valor, fuerte) => h('tr', null, h('td', null, rotulo), h('td', { class: 'num' + (fuerte ? ' fuerte' : '') }, valor));
+    const filasGastos = (r.desglose || []).map(d => h('tr', null,
+      h('td', null, d.gasto, d.aplica_a_todos ? null : h('div', { class: 'chico suave' }, 'solo a algunos productos')),
+      h('td', null, NOMBRES_METODO[d.metodo]),
+      h('td', { class: 'num' }, fmt(d.monto_gasto_bob)),
+      h('td', { class: 'num' }, explicarPeso(d, r) ),
+      h('td', { class: 'num' }, fmt(d.proporcion * 100, 2) + ' %'),
+      h('td', { class: 'num fuerte' }, fmt(d.asignado_bob)),
+      h('td', { class: 'num' }, fmt(d.por_unidad_bob))));
+    modal({
+      titulo: it.codigo + ' — ' + it.nombre,
+      ancho: true,
+      contenido: h('div', null,
+        this.desactualizado ? h('div', { class: 'mensaje aviso' }, 'Hay cambios sin calcular: este detalle es del último cálculo.') : null,
+        h('h3', null, '1. Cantidad y precio de compra'),
+        h('table', { class: 'tabla-contenedor', style: { marginBottom: '14px' } }, h('tbody', null,
+          linea('Cantidad', fmtCorto(r.cajas) + ' cajas × ' + fmt(r.unid_caja, 0) + ' unid./caja = ' + fmt(r.unidades, 0) + ' unidades'),
+          linea('Precio por unidad', fmt(r.precio_unit_moneda) + ' ' + moneda + (it.precio_por === 'CAJA' ? ' (precio por caja ÷ ' + fmt(r.unid_caja, 0) + ')' : '')),
+          moneda !== base ? linea('Tipo de cambio', fmt(r.tasa_precio, 4) + ' Bs por 1 ' + moneda) : linea('Tipo de cambio', 'no se convierte (precio en ' + base + ')'),
+          linea('Compra por unidad', fmt(r.compra_unit_bob) + ' Bs', true),
+          linea('Valor de compra del producto', fmt(r.valor_compra_bob) + ' Bs'))),
+        h('h3', null, '2. Gastos que le tocan a este producto'),
+        filasGastos.length ? h('div', { class: 'tabla-contenedor', style: { marginBottom: '6px' } }, h('table', null,
+          h('thead', null, h('tr', null, h('th', null, 'Gasto'), h('th', null, 'Reparto'), h('th', { class: 'num' }, 'Gasto total (Bs)'),
+            h('th', { class: 'num' }, 'Este producto / total'), h('th', { class: 'num' }, 'Le toca'), h('th', { class: 'num' }, 'Bs'), h('th', { class: 'num' }, 'Bs por unidad'))),
+          h('tbody', null, filasGastos),
+          h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, 'Total de gastos de este producto'),
+            h('td', { class: 'num' }, fmt(r.gasto_asignado_bob)), h('td', { class: 'num' }, fmt(r.gasto_unit_bob))))))
+          : h('p', { class: 'suave' }, 'No le toca ningún gasto.'),
+        h('p', { class: 'chico suave', style: { marginTop: 0 } }, 'Cada gasto se reparte en proporción a lo que el producto representa del total: sus cajas, su valor de compra, su peso o su volumen, según el método.'),
+        h('h3', null, '3. Resultado'),
+        h('table', { class: 'tabla-contenedor' }, h('tbody', null,
+          linea('Compra por unidad', fmt(r.compra_unit_bob) + ' Bs'),
+          linea('+ Gastos por unidad', fmt(r.gasto_unit_bob) + ' Bs' + (r.aumento_pct !== null ? ' (+' + fmt(r.aumento_pct, 1) + ' %)' : '')),
+          linea('= Costo de adquisición por unidad', fmt(r.costo_unit_bob) + ' Bs', true),
+          linea('Costo por caja (' + fmt(r.unid_caja, 0) + ' unidades)', fmt(r.costo_caja_bob) + ' Bs', true),
+          linea('Margen', etiquetaMargen(r)),
+          linea('Costo con margen por unidad', fmt(r.costo_margen_bob) + ' Bs', true),
+          linea('Costo con margen por caja', fmt(r.costo_margen_caja_bob) + ' Bs')))),
+      acciones: [{ texto: 'Cerrar' }]
+    });
   }
 
   dibujarResumen() {
@@ -692,6 +870,7 @@ class EditorLista {
       h('div', { class: 'tarjeta-titulo' }, h('h2', null, 'Resumen'),
         this.sucio ? h('span', { class: 'chico suave' }, 'Vista previa con los cambios sin guardar') : null),
       this.errorCalculo ? h('div', { class: 'mensaje error' }, h('strong', null, 'No se puede calcular todavía: '), this.errorCalculo) : null,
+      this.desactualizado ? h('div', { class: 'mensaje aviso' }, 'Hay cambios que todavía no se calcularon. Pulsa "Calcular" (o "Guardar") para actualizar los resultados.') : null,
       h('div', { class: 'indicadores' },
         ind('Productos', fmt(t.items, 0), fmt(t.cajas, 0) + ' cajas · ' + fmt(t.unidades, 0) + ' unidades'),
         ind('Compra (Bs)', fmt(t.compra_bob), tasa ? fmt(t.compra_bob / tasa) + ' ' + moneda : null),
@@ -793,4 +972,29 @@ class EditorLista {
       ]
     });
   }
+}
+
+/** Texto sin acentos y en minúsculas, para buscar. */
+function normalizar(texto) {
+  return String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** 2.5 → "2,5" · 2 → "2" */
+function fmtCorto(n) {
+  const v = Math.round(Number(n) * 100) / 100;
+  return Number.isInteger(v) ? String(v) : String(v).replace('.', ',');
+}
+
+function etiquetaMargen(r) {
+  const v = fmtCorto(r.margen_valor);
+  const tipo = { RECARGO: 'recargo ' + v + ' %', MARGEN: 'margen ' + v + ' %', MONTO: '+ ' + v + ' Bs', MANUAL: 'manual' }[r.margen_tipo] || '';
+  return tipo + (r.margen_propio ? ' (propio)' : ' (de la lista)');
+}
+
+/** Qué cuenta el producto en el reparto: cajas, valor, kg o m³. */
+function explicarPeso(d, r) {
+  if (d.metodo === 'CAJA') return fmtCorto(d.peso_item) + ' de ' + fmtCorto(d.suma_pesos) + ' cajas';
+  if (d.metodo === 'VALOR') return fmt(d.peso_item) + ' de ' + fmt(d.suma_pesos) + ' Bs';
+  if (d.metodo === 'PESO') return fmtCorto(d.peso_item) + ' de ' + fmtCorto(d.suma_pesos) + ' kg';
+  return fmt(d.peso_item, 3) + ' de ' + fmt(d.suma_pesos, 3) + ' m³';
 }

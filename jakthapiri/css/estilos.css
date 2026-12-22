@@ -189,3 +189,6 @@ td input.num { text-align: right; }
   body { background: #fff; }
   .tarjeta { box-shadow: none; border: 0; padding: 0; }
 }
+
+/* Resultados desactualizados (cálculo manual con cambios pendientes) */
+.resultados-viejos .col-res, .resultados-viejos tfoot td, .resultados-viejos .indicador .valor { opacity: .4; }

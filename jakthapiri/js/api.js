@@ -41,17 +41,32 @@ function indicarCarga(delta) {
  * Llama a una acción. Opciones: { silencioso: true } no muestra la barra de carga.
  */
 export async function api(accion, datos = {}, opciones = {}) {
+  if (API_URL.indexOf('PEGA_AQUI') !== -1) {
+    throw new ErrorApi('CONFIGURACION', 'Falta poner la URL de la API en el archivo js/config.js (la URL de la aplicación web de Apps Script, terminada en /exec).');
+  }
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(API_URL) && !/^\/|^http:\/\/localhost/.test(API_URL)) {
+    throw new ErrorApi('CONFIGURACION', 'La dirección de la API en js/config.js no es válida: debe ser la URL de la aplicación web de Apps Script, terminada en /exec.');
+  }
   if (!opciones.silencioso) indicarCarga(1);
   let respuesta;
   try {
-    const resp = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ accion, token: leerToken(), datos })
-    });
-    respuesta = await resp.json();
-  } catch (err) {
-    throw new ErrorApi('SIN_CONEXION', 'No se pudo conectar con el servidor. Revisa tu conexión a internet e intenta de nuevo.');
+    let resp;
+    try {
+      resp = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ accion, token: leerToken(), datos })
+      });
+    } catch (err) {
+      throw new ErrorApi('SIN_CONEXION', 'No se pudo conectar con el servidor. Revisa tu conexión a internet e intenta de nuevo.');
+    }
+    const texto = await resp.text();
+    try {
+      respuesta = JSON.parse(texto);
+    } catch (err) {
+      throw new ErrorApi('RESPUESTA_INVALIDA', 'El servidor no respondió como se esperaba (código ' + resp.status + '). ' +
+        'Revisa que la URL de js/config.js sea la de la aplicación web publicada para "Cualquier persona".');
+    }
   } finally {
     if (!opciones.silencioso) indicarCarga(-1);
   }

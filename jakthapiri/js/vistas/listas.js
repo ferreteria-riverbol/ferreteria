@@ -84,6 +84,7 @@ async function nuevaLista(ctx) {
   }
 
   const campoMargen = h('label', { class: 'campo' }, h('span', null, 'Margen mínimo por defecto'), margenTipo, margenValor, ayudaMargen);
+  const automatico = h('input', { type: 'checkbox' });
   modal({
     titulo: 'Nueva lista de importación',
     contenido: h('div', { class: 'rejilla' },
@@ -94,7 +95,9 @@ async function nuevaLista(ctx) {
       campo('Moneda de compra', moneda, 'Moneda de los precios de los productos.'),
       campo('Método de reparto', metodo),
       campoMargen,
-      grupo ? campo('Grupo', grupo, 'La lista la verá ese grupo.') : null),
+      grupo ? campo('Grupo', grupo, 'La lista la verá ese grupo.') : null,
+      h('label', { class: 'campo' }, h('span', null, 'Cálculo'), h('label', { class: 'check' }, automatico, 'Calcular automáticamente al cambiar datos'),
+        h('span', { class: 'ayuda' }, 'Si no, se calcula con el botón "Calcular". Se puede cambiar después.'))),
     acciones: [
       { texto: 'Cancelar' },
       {
@@ -103,7 +106,7 @@ async function nuevaLista(ctx) {
           const r = await api('listaCrear', {
             nombre: nombre.value, proveedor: proveedor.value, pais_origen: pais.value, fecha: fecha.value,
             moneda_compra: moneda.value, metodo_reparto: metodo.value, margen_tipo: margenTipo.value,
-            margen_valor: isNaN(valor) ? 0 : valor, id_grupo: grupo ? grupo.value : undefined
+            margen_valor: isNaN(valor) ? 0 : valor, calculo_automatico: automatico.checked, id_grupo: grupo ? grupo.value : undefined
           });
           location.hash = '#/lista/' + r.lista.id;
           return true;
