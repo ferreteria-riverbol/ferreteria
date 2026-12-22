@@ -1,0 +1,796 @@
+/**
+ * Jakthapiri — editor de una lista de importación.
+ *
+ * Los cambios se guardan en el navegador hasta pulsar "Guardar". Mientras tanto, cada cambio
+ * pide al servidor un cálculo de vista previa (listaCalcular): las fórmulas viven solo en el servidor.
+ */
+import { api } from '../api.js';
+import {
+  h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
+  aviso, avisoError, etiqueta, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
+} from '../ui.js';
+
+const OTRO = '__otro';
+
+export async function vistaLista(contenedor, params, ctx) {
+  const id = params[0];
+  const datos = await api('listaObtener', { id });
+  new EditorLista(contenedor, datos, ctx).dibujar();
+}
+
+class EditorLista {
+  constructor(contenedor, datos, ctx) {
+    this.contenedor = contenedor;
+    this.ctx = ctx;
+    this.secuencia = 0;
+    this.recalcularLuego = conRetardo(() => this.recalcular(), 700);
+    this.cargarDatos(datos);
+    ctx.hayCambios = () => this.sucio;
+  }
+
+  /* ---------- Estado ---------- */
+
+  cargarDatos(d) {
+    this.lista = d.lista;
+    this.editable = !!d.lista.editable;
+    this.sucio = false;
+    const l = d.lista;
+    this.cab = {
+      nombre: l.nombre, proveedor: l.proveedor, pais_origen: l.pais_origen, fecha: l.fecha, moneda_compra: l.moneda_compra,
+      metodo_reparto: l.metodo_reparto, margen_tipo: l.margen_tipo, margen_valor: numEditable(l.margen_valor), notas: l.notas
+    };
+    this.tasas = {};
+    Object.keys(l.tasas || {}).forEach(m => { this.tasas[m] = numEditable(l.tasas[m].usada); });
+    this.items = d.items.map(it => ({
+      id_producto: it.id_producto, codigo: it.codigo, nombre: it.nombre, marca: it.marca, unidad: it.unidad,
+      cajas: numEditable(it.cajas), unid_caja: numEditable(it.unid_caja),
+      peso_caja_kg: numEditable(it.peso_caja_kg), volumen_caja_m3: numEditable(it.volumen_caja_m3),
+      precio: numEditable(it.precio), precio_por: it.precio_por || 'UNIDAD',
+      margen_tipo: it.margen_tipo || '', margen_valor: numEditable(it.margen_valor),
+      precio_mercado_bob: numEditable(it.precio_mercado_bob)
+    }));
+    this.gastos = d.gastos.map(g => ({
+      id: g.id, id_nombre_gasto: g.id_nombre_gasto || '', nombre: g.nombre, guardarEnSistema: false,
+      descripcion: g.descripcion || '', moneda: g.moneda, monto: numEditable(g.monto), tasa: numEditable(g.tasa),
+      aplica_a: g.aplica_a === 'TODOS' || !g.aplica_a ? 'TODOS' : [].concat(g.aplica_a),
+      metodo_reparto: g.metodo_reparto || '', estado: g.estado || 'ESTIMADO',
+      monto_estimado_anterior: g.monto_estimado_anterior, fecha_pago: g.fecha_pago || '',
+      beneficiario: g.beneficiario || '', comprobante: g.comprobante || ''
+    }));
+    this.resItems = d.items.map(it => it.resultado);
+    this.resGastos = d.gastos.map(g => ({ monto_bob: g.monto_bob, tasa: g.tasa_aplicada, error: g.error }));
+    this.calculo = d.calculo;
+    this.comparacion = d.comparacion;
+    this.errorCalculo = '';
+  }
+
+  pedido() {
+    const tasas = {};
+    Object.keys(this.tasas).forEach(m => { tasas[m] = this.tasas[m]; });
+    return {
+      cabecera: Object.assign({}, this.cab),
+      tasas: tasas,
+      items: this.items.map(it => ({
+        id_producto: it.id_producto, cajas: it.cajas, unid_caja: it.unid_caja, precio: it.precio, precio_por: it.precio_por,
+        peso_caja_kg: it.peso_caja_kg, volumen_caja_m3: it.volumen_caja_m3,
+        margen_tipo: it.margen_tipo, margen_valor: it.margen_tipo ? it.margen_valor : '', precio_mercado_bob: it.precio_mercado_bob
+      })),
+      gastos: this.gastos.map(g => ({
+        id: g.id, id_nombre_gasto: g.id_nombre_gasto, nombre: g.nombre, guardarEnSistema: g.guardarEnSistema,
+        descripcion: g.descripcion, moneda: g.moneda, monto: g.monto, tasa: g.tasa, aplica_a: g.aplica_a,
+        metodo_reparto: g.metodo_reparto, estado: g.estado, fecha_pago: g.fecha_pago, beneficiario: g.beneficiario,
+        comprobante: g.comprobante
+      }))
+    };
+  }
+
+  /** Marca cambios y pide un cálculo de vista previa. estructura = true vuelve a dibujar las tablas. */
+  cambio(estructura) {
+    this.sucio = true;
+    this.actualizarIndicadorGuardado();
+    if (estructura) { this.dibujarItems(); this.dibujarGastos(); }
+    this.recalcularLuego();
+  }
+
+  async recalcular() {
+    if (!this.editable) return;
+    const n = ++this.secuencia;
+    this.indicadorCalculo(true);
+    try {
+      const r = await api('listaCalcular', Object.assign({ id: this.lista.id }, this.pedido()), { silencioso: true });
+      if (n !== this.secuencia) return;
+      this.errorCalculo = '';
+      this.calculo = r.calculo;
+      this.comparacion = r.comparacion;
+      this.resItems = r.calculo.items;
+      this.resGastos = r.calculo.gastos;
+    } catch (err) {
+      if (n !== this.secuencia) return;
+      this.errorCalculo = err.message;
+    } finally {
+      if (n === this.secuencia) this.indicadorCalculo(false);
+    }
+    this.actualizarResultados();
+  }
+
+  /* ---------- Dibujo general ---------- */
+
+  dibujar() {
+    const c = vaciar(this.contenedor);
+    this.zonaCabecera = h('div', { class: 'tarjeta' });
+    this.zonaTasas = h('div', { class: 'tarjeta' });
+    this.zonaItems = h('div', { class: 'tarjeta' });
+    this.zonaGastos = h('div', { class: 'tarjeta' });
+    this.zonaResumen = h('div', { class: 'tarjeta' });
+    this.zonaComparacion = h('div', { class: 'tarjeta' });
+    agregar(c, this.barraSuperior(), this.zonaResumen, this.zonaCabecera, this.zonaTasas, this.zonaItems, this.zonaGastos, this.zonaComparacion);
+    this.dibujarCabecera();
+    this.dibujarTasas();
+    this.dibujarItems();
+    this.dibujarGastos();
+    this.actualizarResultados();
+  }
+
+  barraSuperior() {
+    const l = this.lista;
+    const p = this.ctx.permisos;
+    this.indicadorGuardado = h('span', { class: 'estado-guardado' });
+    this.spinner = h('span', { class: 'chico suave oculto' }, h('span', { class: 'girando' }), ' calculando…');
+    const botones = [];
+    if (this.editable) {
+      botones.push(botonAccion('Guardar', 'primario', () => this.guardar()));
+      botones.push(botonAccion('Cerrar lista', '', () => this.cerrarLista()));
+    }
+    if (l.estado === 'CERRADA' && p.listasReabrir) botones.push(botonAccion('Reabrir', '', () => this.cambiarEstado('BORRADOR')));
+    if (p.listasEditar) botones.push(botonAccion('Duplicar', '', () => this.duplicar()));
+    botones.push(h('button', { class: 'boton', type: 'button', onclick: () => window.print() }, 'Imprimir'));
+    if (l.estado !== 'ANULADA' && p.listasEditar) botones.push(botonAccion('Anular', 'peligro', () => this.anular()));
+
+    const barra = h('div', { class: 'barra-titulo barra-fija' },
+      h('a', { href: '#/listas', class: 'boton chico no-imprimir' }, '← Listas'),
+      h('h1', null, h('span', { class: 'mono' }, l.id), ' · ', l.nombre),
+      etiqueta(l.estado),
+      this.indicadorGuardado, this.spinner,
+      h('div', { class: 'espacio' }),
+      h('div', { class: 'fila no-imprimir' }, botones));
+    this.actualizarIndicadorGuardado();
+    return barra;
+  }
+
+  actualizarIndicadorGuardado() {
+    if (!this.indicadorGuardado) return;
+    const l = this.lista;
+    if (this.sucio) {
+      this.indicadorGuardado.textContent = '● Cambios sin guardar';
+      this.indicadorGuardado.className = 'estado-guardado sucio';
+    } else {
+      this.indicadorGuardado.textContent = l.modificado_en ? 'Guardada ' + fmtFechaHora(l.modificado_en) + (l.modificado_por ? ' por ' + l.modificado_por : '') : 'Creada por ' + (l.creado_por || '—');
+      this.indicadorGuardado.className = 'estado-guardado';
+    }
+  }
+
+  indicadorCalculo(activo) {
+    if (this.spinner) this.spinner.classList.toggle('oculto', !activo);
+  }
+
+  /* ---------- Cabecera ---------- */
+
+  dibujarCabecera() {
+    const c = this.ctx.catalogos;
+    const dis = !this.editable;
+    const enlazar = (control, campoCab, evento = 'input') => {
+      control.addEventListener(evento, () => { this.cab[campoCab] = control.value; this.cambio(false); });
+      return control;
+    };
+    const ayudaMetodo = h('span', { class: 'ayuda' }, AYUDA_METODO[this.cab.metodo_reparto]);
+    const metodo = selector(c.metodosReparto.map(m => ({ valor: m, texto: NOMBRES_METODO[m] })), this.cab.metodo_reparto, { disabled: dis });
+    metodo.addEventListener('change', () => {
+      this.cab.metodo_reparto = metodo.value;
+      ayudaMetodo.textContent = AYUDA_METODO[metodo.value];
+      this.cambio(false);
+    });
+    const tipos = c.tiposMargen.filter(t => t !== 'MANUAL');
+    const ayudaMargen = h('span', { class: 'ayuda' }, AYUDA_MARGEN[this.cab.margen_tipo]);
+    const margenTipo = selector(tipos.map(t => ({ valor: t, texto: NOMBRES_MARGEN[t] })), this.cab.margen_tipo, { disabled: dis });
+    margenTipo.addEventListener('change', () => {
+      this.cab.margen_tipo = margenTipo.value;
+      ayudaMargen.textContent = AYUDA_MARGEN[margenTipo.value];
+      this.cambio(false);
+    });
+    const monedas = c.monedas.filter(m => m.codigo !== c.monedaBase || m.codigo === this.cab.moneda_compra);
+    const moneda = selector(monedas.map(m => ({ valor: m.codigo, texto: m.codigo + ' — ' + m.nombre })), this.cab.moneda_compra, { disabled: dis });
+    moneda.addEventListener('change', () => { this.cab.moneda_compra = moneda.value; this.cambio(true); this.dibujarTasas(); });
+
+    agregar(vaciar(this.zonaCabecera), 
+      h('div', { class: 'tarjeta-titulo' }, h('h2', null, 'Datos de la lista')),
+      h('div', { class: 'rejilla' },
+        campo('Nombre o referencia', enlazar(entrada(this.cab.nombre, { disabled: dis }), 'nombre'), null, 'ancho-2'),
+        campo('Proveedor', enlazar(entrada(this.cab.proveedor, { disabled: dis }), 'proveedor')),
+        campo('País de origen', enlazar(entrada(this.cab.pais_origen, { disabled: dis }), 'pais_origen')),
+        campo('Fecha', enlazar(h('input', { type: 'date', value: this.cab.fecha, disabled: dis }), 'fecha', 'change')),
+        campo('Moneda de compra', moneda, 'Moneda de los precios de los productos.'),
+        h('label', { class: 'campo' }, h('span', null, 'Método de reparto'), metodo, ayudaMetodo),
+        h('label', { class: 'campo' }, h('span', null, 'Margen mínimo de la lista'), margenTipo,
+          enlazar(entradaNumero(this.cab.margen_valor, { disabled: dis }), 'margen_valor'), ayudaMargen),
+        campo('Notas', enlazar(h('textarea', { disabled: dis, rows: 2 }, this.cab.notas || ''), 'notas'), null, 'ancho-2')));
+  }
+
+  /* ---------- Tipos de cambio ---------- */
+
+  dibujarTasas() {
+    const l = this.lista;
+    const base = l.monedaBase;
+    const usadas = {};
+    usadas[this.cab.moneda_compra] = true;
+    this.gastos.forEach(g => { usadas[g.moneda] = true; });
+    Object.keys(l.tasas || {}).forEach(m => {
+      const t = l.tasas[m];
+      if (Math.abs(parseNum(this.tasas[m]) - t.sugerida) > 1e-9) usadas[m] = true;
+    });
+    const todas = Object.keys(l.tasas || {}).sort((a, b) => (a === this.cab.moneda_compra ? -1 : b === this.cab.moneda_compra ? 1 : a.localeCompare(b)));
+    const monedas = this.verTodasTasas ? todas : todas.filter(m => usadas[m]);
+    const ocultas = todas.length - monedas.length;
+    const filas = monedas.map(m => {
+      const t = l.tasas[m];
+      const input = entradaNumero(this.tasas[m], { disabled: !this.editable, style: { maxWidth: '130px' } });
+      const marca = h('span');
+      const pintarMarca = () => {
+        const usada = parseNum(input.value);
+        const manual = !isNaN(usada) && Math.abs(usada - t.sugerida) > 1e-9;
+        vaciar(marca).appendChild(etiqueta(manual ? 'MANUAL' : (t.origen_sugerida || t.origen || '—'), manual ? 'MANUAL' : (t.origen_sugerida || t.origen)));
+      };
+      input.addEventListener('input', () => { this.tasas[m] = input.value; pintarMarca(); this.cambio(false); });
+      pintarMarca();
+      return h('tr', null,
+        h('td', { class: 'fuerte' }, m, m === this.cab.moneda_compra ? h('span', { class: 'chico suave' }, ' (compra)') : null),
+        h('td', { class: 'num' }, fmt(t.sugerida, 4)),
+        h('td', null, fmtFecha(t.fecha)),
+        h('td', null, input),
+        h('td', null, marca));
+    });
+
+    agregar(vaciar(this.zonaTasas), 
+      h('div', { class: 'tarjeta-titulo' },
+        h('h2', null, 'Tipos de cambio de la lista'),
+        h('span', { class: 'chico suave' }, 'Bolivianos por 1 unidad de cada moneda. 1 ' + base + ' = 1.'),
+        h('div', { class: 'espacio' }),
+        this.editable ? botonAccion('Actualizar tipo de cambio', 'chico no-imprimir', () => this.actualizarTasas()) : null),
+      filas.length ? h('div', { class: 'tabla-contenedor' }, h('table', null,
+        h('thead', null, h('tr', null, h('th', null, 'Moneda'), h('th', { class: 'num' }, 'Sugerida'), h('th', null, 'Fecha'),
+          h('th', null, 'Usada en la lista'), h('th', null, 'Origen'))),
+        h('tbody', null, filas)))
+        : h('div', { class: 'mensaje aviso' }, 'La lista no tiene tipos de cambio guardados. Registra la tasa en "Tipo de cambio" o escríbela en cada gasto.'),
+      h('p', { class: 'chico suave', style: { margin: '8px 0 0' } },
+        'Si cambias una tasa, queda marcada como MANUAL. Se muestran las monedas que usa la lista. ',
+        ocultas > 0 || this.verTodasTasas ? h('a', { href: '#', class: 'no-imprimir', onclick: e => { e.preventDefault(); this.verTodasTasas = !this.verTodasTasas; this.dibujarTasas(); } },
+          this.verTodasTasas ? 'Ver solo las que usa la lista' : 'Ver las ' + todas.length + ' monedas') : null));
+  }
+
+  async actualizarTasas() {
+    if (this.sucio) {
+      const ok = await confirmar('Guardar antes', 'Para actualizar el tipo de cambio primero se guardan tus cambios. ¿Continuar?', 'Guardar y actualizar');
+      if (!ok) return;
+      await this.guardar(true);
+    }
+    const ok = await confirmar('Actualizar tipo de cambio',
+      'Se tomarán las tasas guardadas más recientes para todas las monedas y se recalculará la lista. Las tasas escritas a mano en un gasto se conservan.', 'Actualizar');
+    if (!ok) return;
+    const r = await api('listaActualizarTasas', { id: this.lista.id });
+    this.cargarDatos(r);
+    this.dibujar();
+    aviso('Tipo de cambio actualizado.', 'exito');
+  }
+
+  /* ---------- Ítems ---------- */
+
+  dibujarItems() {
+    const dis = !this.editable;
+    this.refsItems = [];
+    const moneda = this.cab.moneda_compra;
+    const mostrarCaja = this.mostrarCaja || false;
+
+    const filas = this.items.map((it, i) => {
+      const enlazar = (control, campoItem, evento = 'input') => {
+        control.addEventListener(evento, () => { it[campoItem] = control.value; this.cambio(false); });
+        return control;
+      };
+      const precioPor = selector([{ valor: 'UNIDAD', texto: 'Unidad' }, { valor: 'CAJA', texto: 'Caja' }], it.precio_por, { disabled: dis });
+      enlazar(precioPor, 'precio_por', 'change');
+
+      const margenValor = entradaNumero(it.margen_valor, { disabled: dis, style: { width: '70px' }, class: 'num' + (it.margen_tipo ? '' : ' oculto') });
+      enlazar(margenValor, 'margen_valor');
+      const margenTipo = selector([{ valor: '', texto: 'De la lista' }].concat(this.ctx.catalogos.tiposMargen.map(t => ({ valor: t, texto: NOMBRES_MARGEN[t] }))),
+        it.margen_tipo, { disabled: dis, style: { minWidth: '130px' }, title: it.margen_tipo ? AYUDA_MARGEN[it.margen_tipo] : 'Usa el margen de la lista' });
+      margenTipo.addEventListener('change', () => {
+        it.margen_tipo = margenTipo.value;
+        margenTipo.title = it.margen_tipo ? AYUDA_MARGEN[it.margen_tipo] : 'Usa el margen de la lista';
+        margenValor.classList.toggle('oculto', !it.margen_tipo);
+        if (it.margen_tipo) margenValor.focus();
+        this.cambio(false);
+      });
+
+      const refs = {
+        unidades: h('td', { class: 'num' }), compra: h('td', { class: 'num col-res' }), gasto: h('td', { class: 'num col-res' }),
+        costo: h('td', { class: 'num col-res col-destacada' }), margen: h('td', { class: 'num col-res' }),
+        caja: h('td', { class: 'num col-res' }), factor: h('td', { class: 'num col-res' }), error: h('span')
+      };
+      const fila = h('tr', null,
+        h('td', { class: 'suave' }, String(i + 1), ' ', refs.error),
+        h('td', { class: 'mono' }, it.codigo),
+        h('td', null, h('div', null, it.nombre), h('div', { class: 'chico suave' }, [it.marca, it.unidad].filter(Boolean).join(' · '))),
+        h('td', null, enlazar(entradaNumero(it.cajas, { disabled: dis, style: { width: '64px' } }), 'cajas')),
+        h('td', null, enlazar(entradaNumero(it.unid_caja, { disabled: dis, style: { width: '64px' } }), 'unid_caja')),
+        refs.unidades,
+        h('td', null, enlazar(entradaNumero(it.precio, { disabled: dis, style: { width: '90px' } }), 'precio')),
+        h('td', null, precioPor),
+        mostrarCaja ? h('td', null, enlazar(entradaNumero(it.peso_caja_kg, { disabled: dis, style: { width: '70px' } }), 'peso_caja_kg')) : null,
+        mostrarCaja ? h('td', null, enlazar(entradaNumero(it.volumen_caja_m3, { disabled: dis, style: { width: '80px' } }), 'volumen_caja_m3')) : null,
+        h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap' } }, margenTipo, margenValor)),
+        refs.compra, refs.gasto, refs.costo, refs.margen, refs.caja, refs.factor,
+        h('td', null, enlazar(entradaNumero(it.precio_mercado_bob, { disabled: dis, style: { width: '90px' }, placeholder: 'opcional' }), 'precio_mercado_bob')),
+        this.editable ? h('td', { class: 'no-imprimir' }, h('button', {
+          class: 'boton chico peligro icono', type: 'button', title: 'Quitar de la lista',
+          onclick: () => this.quitarItem(i)
+        }, '✕')) : null);
+      this.refsItems.push(Object.assign(refs, { fila }));
+      return fila;
+    });
+
+    const buscador = this.editable ? this.crearBuscador() : null;
+    const toggleCaja = h('label', { class: 'check no-imprimir' },
+      h('input', { type: 'checkbox', checked: mostrarCaja, onchange: e => { this.mostrarCaja = e.target.checked; this.dibujarItems(); this.actualizarResultados(); } }),
+      'Mostrar peso y volumen de la caja');
+
+    agregar(vaciar(this.zonaItems), 
+      h('div', { class: 'tarjeta-titulo' },
+        h('h2', null, 'Productos (' + this.items.length + ')'),
+        buscador,
+        this.editable ? h('button', { class: 'boton chico no-imprimir', type: 'button', onclick: () => this.crearProductoRapido() }, '+ Producto nuevo') : null,
+        h('div', { class: 'espacio' }),
+        toggleCaja),
+      this.items.length ? h('div', { class: 'tabla-contenedor' }, h('table', null,
+        h('thead', null, h('tr', null,
+          h('th', null, '#'), h('th', null, 'Código'), h('th', null, 'Producto'), h('th', null, 'Cajas'), h('th', null, 'Unid./caja'),
+          h('th', { class: 'num' }, 'Unidades'), h('th', null, 'Precio (' + moneda + ')'), h('th', null, 'Precio por'),
+          mostrarCaja ? h('th', null, 'Peso caja (kg)') : null, mostrarCaja ? h('th', null, 'Vol. caja (m³)') : null,
+          h('th', null, 'Margen'),
+          h('th', { class: 'num col-res' }, 'Compra/u (Bs)'), h('th', { class: 'num col-res' }, 'Gasto/u (Bs)'),
+          h('th', { class: 'num col-res col-destacada' }, 'Costo/u (Bs)'), h('th', { class: 'num col-res' }, 'Con margen (Bs)'),
+          h('th', { class: 'num col-res' }, 'Costo caja (Bs)'), h('th', { class: 'num col-res' }, 'Factor'),
+          h('th', null, 'Mercado (Bs)'), this.editable ? h('th', { class: 'no-imprimir' }) : null)),
+        h('tbody', null, filas)))
+        : h('div', { class: 'tabla-vacia' }, this.editable ? 'Busca un producto del catálogo para agregarlo a la lista.' : 'La lista no tiene productos.'));
+  }
+
+  crearBuscador() {
+    const input = entrada('', { placeholder: 'Agregar producto: busca por código, nombre o marca…', autocomplete: 'off' });
+    const resultados = h('div', { class: 'resultados oculto' });
+    let enfocado = -1;
+    let botones = [];
+    const cerrar = () => { resultados.classList.add('oculto'); enfocado = -1; };
+    const buscar = conRetardo(async () => {
+      const texto = input.value.trim();
+      if (texto.length < 2) { cerrar(); return; }
+      try {
+        const r = await api('productosListar', { texto, porPagina: 10 }, { silencioso: true });
+        const yaEstan = {};
+        this.items.forEach(it => { yaEstan[it.id_producto] = true; });
+        botones = r.productos.map(p => h('button', {
+          type: 'button', disabled: yaEstan[p.id],
+          onclick: () => { this.agregarItem(p); input.value = ''; cerrar(); }
+        }, h('span', { class: 'mono fuerte' }, p.codigo), ' — ', p.nombre,
+          h('span', { class: 'chico suave' }, ' · ' + [p.marca, p.unid_caja + ' unid./caja'].filter(Boolean).join(' · ') + (yaEstan[p.id] ? ' · ya está en la lista' : ''))));
+        agregar(vaciar(resultados), botones.length ? botones : h('div', { class: 'tabla-vacia' }, 'Sin resultados. Puedes crear el producto con "+ Producto nuevo".'));
+        resultados.classList.remove('oculto');
+        enfocado = -1;
+      } catch (err) { avisoError(err); }
+    }, 300);
+    input.addEventListener('input', buscar);
+    input.addEventListener('keydown', e => {
+      const disponibles = botones.filter(b => !b.disabled);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!disponibles.length) return;
+        enfocado = (enfocado + (e.key === 'ArrowDown' ? 1 : -1) + disponibles.length) % disponibles.length;
+        disponibles.forEach((b, i) => b.classList.toggle('enfocado', i === enfocado));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (disponibles[enfocado]) disponibles[enfocado].click();
+        else if (disponibles.length === 1) disponibles[0].click();
+      } else if (e.key === 'Escape') cerrar();
+    });
+    input.addEventListener('blur', () => setTimeout(cerrar, 200));
+    return h('div', { class: 'buscador no-imprimir' }, input, resultados);
+  }
+
+  agregarItem(p) {
+    this.items.push({
+      id_producto: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, unidad: p.unidad,
+      cajas: '1', unid_caja: numEditable(p.unid_caja), peso_caja_kg: numEditable(p.peso_caja_kg), volumen_caja_m3: numEditable(p.volumen_caja_m3),
+      precio: '', precio_por: 'UNIDAD', margen_tipo: '', margen_valor: '', precio_mercado_bob: ''
+    });
+    this.resItems.push(null);
+    this.cambio(true);
+    const ultima = this.refsItems[this.refsItems.length - 1];
+    if (ultima) {
+      const campos = ultima.fila.querySelectorAll('input');
+      if (campos[0]) campos[0].select();
+      ultima.fila.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  async quitarItem(i) {
+    const it = this.items[i];
+    const usadoEnGastos = this.gastos.filter(g => Array.isArray(g.aplica_a) && g.aplica_a.indexOf(it.codigo) !== -1);
+    const texto = 'Se quitará ' + it.codigo + ' — ' + it.nombre + ' de la lista.' +
+      (usadoEnGastos.length ? ' También se quitará de los gastos que aplican solo a algunos ítems.' : '');
+    if (!(await confirmar('Quitar producto', texto, 'Quitar', true))) return;
+    this.items.splice(i, 1);
+    this.resItems.splice(i, 1);
+    usadoEnGastos.forEach(g => {
+      g.aplica_a = g.aplica_a.filter(c => c !== it.codigo);
+      if (!g.aplica_a.length) g.aplica_a = 'TODOS';
+    });
+    this.cambio(true);
+  }
+
+  async crearProductoRapido() {
+    const c = this.ctx.catalogos;
+    const f = {
+      codigo: entrada(''), nombre: entrada(''), marca: entrada(''),
+      unidad: selector(c.unidades, c.unidades[0]), unid_caja: entradaNumero(''),
+      categoria: entrada('', { list: 'jk-categorias' }), peso_caja_kg: entradaNumero(''),
+      caja_ancho_cm: entradaNumero(''), caja_alto_cm: entradaNumero(''), caja_prof_cm: entradaNumero('')
+    };
+    modal({
+      titulo: 'Producto nuevo',
+      contenido: h('div', null,
+        h('p', { class: 'chico suave', style: { marginTop: 0 } }, 'Se agrega al catálogo general y a esta lista.'),
+        h('datalist', { id: 'jk-categorias' }, c.categorias.map(x => h('option', { value: x.nombre }))),
+        h('div', { class: 'rejilla' },
+          campo('Código *', f.codigo), campo('Nombre *', f.nombre, null, 'ancho-2'), campo('Marca *', f.marca),
+          campo('Unidad *', f.unidad), campo('Unid. por caja *', f.unid_caja), campo('Categoría', f.categoria),
+          campo('Peso caja (kg)', f.peso_caja_kg), campo('Caja ancho (cm)', f.caja_ancho_cm),
+          campo('Caja alto (cm)', f.caja_alto_cm), campo('Caja profundidad (cm)', f.caja_prof_cm))),
+      acciones: [
+        { texto: 'Cancelar' },
+        {
+          texto: 'Crear y agregar', clase: 'primario', onClick: async () => {
+            const datos = {};
+            Object.keys(f).forEach(k => { datos[k] = f[k].value; });
+            const p = await api('productoCrear', datos);
+            if (p.avisos && p.avisos.length) aviso(p.avisos.join(' '));
+            this.agregarItem(p);
+            this.ctx.recargarCatalogos().catch(() => {});
+            return true;
+          }
+        }
+      ]
+    });
+  }
+
+  /* ---------- Gastos ---------- */
+
+  dibujarGastos() {
+    const dis = !this.editable;
+    const c = this.ctx.catalogos;
+    this.refsGastos = [];
+    const nombresActivos = c.nombresGasto;
+
+    const filas = this.gastos.map((g, i) => {
+      const nombreSelect = selector(
+        [{ valor: '', texto: '— Elige —' }].concat(nombresActivos.map(n => ({ valor: n.id, texto: n.nombre })), [{ valor: OTRO, texto: 'Otro (escribir)…' }]),
+        g.id_nombre_gasto || (g.nombre ? OTRO : ''), { disabled: dis, style: { minWidth: '170px' } });
+      if (g.id_nombre_gasto && !nombresActivos.some(n => n.id === g.id_nombre_gasto)) {
+        nombreSelect.insertBefore(h('option', { value: g.id_nombre_gasto, selected: true }, g.nombre), nombreSelect.lastChild);
+      }
+      const nombreLibre = entrada(g.id_nombre_gasto ? '' : g.nombre, { disabled: dis, placeholder: 'Nombre del gasto' });
+      const guardar = h('input', { type: 'checkbox', checked: g.guardarEnSistema, disabled: dis });
+      const zonaLibre = h('div', { class: (nombreSelect.value === OTRO ? '' : 'oculto'), style: { marginTop: '4px' } },
+        nombreLibre, h('label', { class: 'check chico' }, guardar, 'Agregar al sistema'));
+      nombreSelect.addEventListener('change', () => {
+        if (nombreSelect.value === OTRO) {
+          g.id_nombre_gasto = '';
+          g.nombre = nombreLibre.value;
+          zonaLibre.classList.remove('oculto');
+          nombreLibre.focus();
+        } else {
+          g.id_nombre_gasto = nombreSelect.value;
+          const n = nombresActivos.find(x => x.id === nombreSelect.value);
+          g.nombre = n ? n.nombre : '';
+          zonaLibre.classList.add('oculto');
+        }
+        this.cambio(false);
+      });
+      nombreLibre.addEventListener('input', () => { g.nombre = nombreLibre.value; this.cambio(false); });
+      guardar.addEventListener('change', () => { g.guardarEnSistema = guardar.checked; this.cambio(false); });
+
+      const enlazar = (control, campoGasto, evento = 'input') => {
+        control.addEventListener(evento, () => { g[campoGasto] = control.value; this.cambio(false); });
+        return control;
+      };
+      const moneda = selector(c.monedas.map(m => ({ valor: m.codigo, texto: m.codigo })), g.moneda, { disabled: dis });
+      const tasa = entradaNumero(g.tasa, { disabled: dis, style: { width: '90px' } });
+      const ponerMarcadorTasa = () => {
+        const t = this.lista.tasas && this.lista.tasas[g.moneda];
+        tasa.placeholder = g.moneda === this.lista.monedaBase ? '1' : (t ? 'lista: ' + fmt(parseNum(this.tasas[g.moneda]) || t.usada, 4) : 'escribe la tasa');
+      };
+      ponerMarcadorTasa();
+      moneda.addEventListener('change', () => { g.moneda = moneda.value; ponerMarcadorTasa(); this.cambio(false); this.dibujarTasas(); });
+      enlazar(tasa, 'tasa');
+
+      const textoAplica = () => (g.aplica_a === 'TODOS' ? 'Todos los ítems' : g.aplica_a.length + ' ítem' + (g.aplica_a.length === 1 ? '' : 's'));
+      const botonAplica = h('button', { class: 'boton chico', type: 'button', disabled: dis && false }, textoAplica());
+      botonAplica.addEventListener('click', () => this.elegirAplicaA(g, () => { botonAplica.textContent = textoAplica(); }));
+
+      const metodo = selector([{ valor: '', texto: 'De la lista' }].concat(c.metodosReparto.map(m => ({ valor: m, texto: NOMBRES_METODO[m] }))), g.metodo_reparto, { disabled: dis });
+      enlazar(metodo, 'metodo_reparto', 'change');
+      const estado = selector([{ valor: 'ESTIMADO', texto: 'Estimado' }, { valor: 'PAGADO', texto: 'Pagado' }], g.estado, { disabled: dis });
+      enlazar(estado, 'estado', 'change');
+
+      const refs = { montoBob: h('td', { class: 'num col-res fuerte' }), error: h('div', { class: 'chico', style: { color: 'var(--peligro)' } }) };
+      const fila = h('tr', null,
+        h('td', null, nombreSelect, zonaLibre, refs.error),
+        h('td', null, enlazar(entrada(g.descripcion, { disabled: dis, placeholder: 'opcional' }), 'descripcion')),
+        h('td', null, moneda),
+        h('td', null, enlazar(entradaNumero(g.monto, { disabled: dis, style: { width: '110px' } }), 'monto')),
+        h('td', null, tasa),
+        refs.montoBob,
+        h('td', null, botonAplica),
+        h('td', null, metodo),
+        h('td', null, estado, g.monto_estimado_anterior !== '' && g.monto_estimado_anterior !== null && g.monto_estimado_anterior !== undefined
+          ? h('div', { class: 'chico suave' }, 'Estimado antes: ' + fmt(g.monto_estimado_anterior)) : null),
+        h('td', { class: 'no-imprimir' }, h('div', { class: 'fila', style: { flexWrap: 'nowrap' } },
+          h('button', { class: 'boton chico', type: 'button', title: 'Fecha de pago, beneficiario y comprobante', onclick: () => this.detallesGasto(g) }, 'Detalles'),
+          this.editable ? h('button', { class: 'boton chico peligro icono', type: 'button', title: 'Quitar gasto', onclick: () => this.quitarGasto(i) }, '✕') : null)));
+      this.refsGastos.push(refs);
+      return fila;
+    });
+
+    agregar(vaciar(this.zonaGastos), 
+      h('div', { class: 'tarjeta-titulo' },
+        h('h2', null, 'Gastos y costos de importación (' + this.gastos.length + ')'),
+        h('div', { class: 'espacio' }),
+        this.editable ? h('button', { class: 'boton primario chico no-imprimir', type: 'button', onclick: () => this.agregarGasto() }, '+ Agregar gasto') : null),
+      this.gastos.length ? h('div', { class: 'tabla-contenedor' }, h('table', null,
+        h('thead', null, h('tr', null, h('th', null, 'Gasto'), h('th', null, 'Descripción'), h('th', null, 'Moneda'), h('th', null, 'Monto'),
+          h('th', null, 'Tipo de cambio'), h('th', { class: 'num col-res' }, 'Monto (Bs)'), h('th', null, 'Aplica a'), h('th', null, 'Reparto'),
+          h('th', null, 'Estado'), h('th', { class: 'no-imprimir' }))),
+        h('tbody', null, filas)))
+        : h('div', { class: 'tabla-vacia' }, 'Sin gastos todavía: flete, seguro, despachante, aranceles, transporte, etc.'),
+      h('p', { class: 'chico suave', style: { margin: '8px 0 0' } },
+        'El tipo de cambio vacío usa el de la lista. Los impuestos y aranceles se registran como un gasto más.'));
+  }
+
+  agregarGasto() {
+    this.gastos.push({
+      id: '', id_nombre_gasto: '', nombre: '', guardarEnSistema: false, descripcion: '',
+      moneda: this.ctx.catalogos.defectos.moneda_compra || 'USD', monto: '', tasa: '', aplica_a: 'TODOS',
+      metodo_reparto: '', estado: 'ESTIMADO', monto_estimado_anterior: '', fecha_pago: '', beneficiario: '', comprobante: ''
+    });
+    this.resGastos.push(null);
+    this.cambio(true);
+    const filas = this.zonaGastos.querySelectorAll('tbody tr');
+    const ultima = filas[filas.length - 1];
+    if (ultima) { const s = ultima.querySelector('select'); if (s) s.focus(); ultima.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  async quitarGasto(i) {
+    const g = this.gastos[i];
+    if (!(await confirmar('Quitar gasto', 'Se quitará el gasto "' + (g.nombre || 'sin nombre') + '".', 'Quitar', true))) return;
+    this.gastos.splice(i, 1);
+    this.resGastos.splice(i, 1);
+    this.cambio(true);
+  }
+
+  elegirAplicaA(g, alTerminar) {
+    const dis = !this.editable;
+    const todos = h('input', { type: 'radio', name: 'aplica', checked: g.aplica_a === 'TODOS', disabled: dis });
+    const algunos = h('input', { type: 'radio', name: 'aplica', checked: g.aplica_a !== 'TODOS', disabled: dis });
+    const marcados = {};
+    (g.aplica_a === 'TODOS' ? [] : g.aplica_a).forEach(c => { marcados[c] = true; });
+    const checks = this.items.map(it => {
+      const cb = h('input', { type: 'checkbox', checked: !!marcados[it.codigo], disabled: dis });
+      cb.addEventListener('change', () => { algunos.checked = true; });
+      return { it, cb };
+    });
+    modal({
+      titulo: 'Aplicar gasto "' + (g.nombre || 'sin nombre') + '"',
+      contenido: h('div', null,
+        h('label', { class: 'check', style: { marginBottom: '6px' } }, todos, 'A todos los ítems de la lista'),
+        h('label', { class: 'check', style: { marginBottom: '8px' } }, algunos, 'Solo a estos ítems:'),
+        h('div', { style: { maxHeight: '320px', overflowY: 'auto', border: '1px solid var(--borde)', borderRadius: '6px', padding: '8px' } },
+          checks.length ? checks.map(x => h('label', { class: 'check', style: { display: 'flex', padding: '3px 0' } }, x.cb,
+            h('span', { class: 'mono' }, x.it.codigo), ' — ', x.it.nombre)) : h('span', { class: 'suave' }, 'La lista no tiene productos.'))),
+      acciones: dis ? [{ texto: 'Cerrar' }] : [
+        { texto: 'Cancelar' },
+        {
+          texto: 'Aplicar', clase: 'primario', onClick: () => {
+            if (todos.checked) g.aplica_a = 'TODOS';
+            else {
+              const elegidos = checks.filter(x => x.cb.checked).map(x => x.it.codigo);
+              if (!elegidos.length) { aviso('Marca al menos un ítem o elige "A todos".', 'error'); return false; }
+              g.aplica_a = elegidos;
+            }
+            alTerminar();
+            this.cambio(false);
+            return true;
+          }
+        }
+      ]
+    });
+  }
+
+  detallesGasto(g) {
+    const dis = !this.editable;
+    const fecha = h('input', { type: 'date', value: g.fecha_pago, disabled: dis });
+    const beneficiario = entrada(g.beneficiario, { disabled: dis });
+    const comprobante = entrada(g.comprobante, { disabled: dis, placeholder: 'https://…' });
+    modal({
+      titulo: 'Detalles del gasto "' + (g.nombre || 'sin nombre') + '"',
+      contenido: h('div', { class: 'rejilla' },
+        campo('Fecha de pago', fecha), campo('Beneficiario', beneficiario),
+        campo('Comprobante (enlace)', comprobante, 'Enlace a la factura o recibo, por ejemplo en Google Drive.', 'ancho-2'),
+        g.comprobante ? h('a', { href: g.comprobante, target: '_blank', rel: 'noopener' }, 'Abrir comprobante') : null),
+      acciones: dis ? [{ texto: 'Cerrar' }] : [
+        { texto: 'Cancelar' },
+        {
+          texto: 'Aceptar', clase: 'primario', onClick: () => {
+            g.fecha_pago = fecha.value; g.beneficiario = beneficiario.value; g.comprobante = comprobante.value;
+            this.cambio(false);
+            return true;
+          }
+        }
+      ]
+    });
+  }
+
+  /* ---------- Resultados ---------- */
+
+  actualizarResultados() {
+    const moneda = this.cab.moneda_compra;
+    (this.refsItems || []).forEach((refs, i) => {
+      const r = this.resItems[i];
+      const it = this.items[i];
+      const textoMoneda = v => (v === null || v === undefined ? null : h('div', { class: 'chico suave' }, fmt(v) + ' ' + moneda));
+      const poner = (celda, principal, secundaria) => { agregar(vaciar(celda), principal, secundaria || ''); };
+      if (!r) {
+        ['compra', 'gasto', 'costo', 'margen', 'caja', 'factor'].forEach(k => poner(refs[k], '…'));
+        refs.unidades.textContent = fmt(parseNum(it.cajas) * parseNum(it.unid_caja), 0);
+        vaciar(refs.error);
+        refs.fila.classList.remove('con-error');
+        return;
+      }
+      refs.unidades.textContent = fmt(r.unidades, 0);
+      poner(refs.compra, fmt(r.compra_unit_bob));
+      poner(refs.gasto, fmt(r.gasto_unit_bob));
+      poner(refs.costo, fmt(r.costo_unit_bob), textoMoneda(r.costo_unit_moneda));
+      poner(refs.margen, fmt(r.costo_margen_bob),
+        r.margen_tipo === 'MANUAL' && r.recargo_equivalente !== null ? h('div', { class: 'chico suave' }, '= ' + fmt(r.recargo_equivalente, 1) + ' %') : textoMoneda(r.costo_margen_moneda));
+      poner(refs.caja, fmt(r.costo_caja_bob));
+      poner(refs.factor, r.factor_importacion === null ? '—' : fmt(r.factor_importacion, 3));
+      const errores = r.errores || [];
+      agregar(vaciar(refs.error), errores.length ? h('span', { class: 'icono-error', title: errores.join('\n') }, '⚠') : '');
+      refs.fila.classList.toggle('con-error', errores.length > 0);
+    });
+    (this.refsGastos || []).forEach((refs, i) => {
+      const r = this.resGastos[i];
+      refs.montoBob.textContent = r ? fmt(r.monto_bob) : '…';
+      refs.error.textContent = r && r.error ? r.error : '';
+    });
+    this.dibujarResumen();
+    this.dibujarComparacion();
+  }
+
+  dibujarResumen() {
+    const t = (this.calculo && this.calculo.totales) || {};
+    const moneda = this.cab.moneda_compra;
+    const ind = (rotulo, valor, sub) => h('div', { class: 'indicador' }, h('div', { class: 'rotulo' }, rotulo), h('div', { class: 'valor' }, valor),
+      sub ? h('div', { class: 'chico suave' }, sub) : null);
+    const tasa = t.tasa_compra;
+    agregar(vaciar(this.zonaResumen), 
+      h('div', { class: 'tarjeta-titulo' }, h('h2', null, 'Resumen'),
+        this.sucio ? h('span', { class: 'chico suave' }, 'Vista previa con los cambios sin guardar') : null),
+      this.errorCalculo ? h('div', { class: 'mensaje error' }, h('strong', null, 'No se puede calcular todavía: '), this.errorCalculo) : null,
+      h('div', { class: 'indicadores' },
+        ind('Productos', fmt(t.items, 0), fmt(t.cajas, 0) + ' cajas · ' + fmt(t.unidades, 0) + ' unidades'),
+        ind('Compra (Bs)', fmt(t.compra_bob), tasa ? fmt(t.compra_bob / tasa) + ' ' + moneda : null),
+        ind('Gastos de importación (Bs)', fmt(t.gastos_bob), tasa ? fmt(t.gastos_bob / tasa) + ' ' + moneda : null),
+        ind('Costo total puesto en tienda (Bs)', fmt(t.costo_bob), tasa ? fmt(t.costo_bob / tasa) + ' ' + moneda : null),
+        ind('Factor de importación', t.factor_importacion ? fmt(t.factor_importacion, 3) : '—', 'Costo ÷ compra'),
+        ind('Tipo de cambio de compra', tasa ? fmt(tasa, 4) : '—', tasa ? 'Bs por 1 ' + moneda : 'falta la tasa')),
+      mensaje('error', this.editable ? 'Para cerrar la lista corrige:' : 'Problemas:', this.calculo && this.calculo.errores),
+      mensaje('aviso', 'Avisos:', this.calculo && this.calculo.avisos));
+  }
+
+  dibujarComparacion() {
+    const comp = this.comparacion;
+    if (!comp || !this.items.length) { vaciar(this.zonaComparacion).classList.add('oculto'); return; }
+    this.zonaComparacion.classList.remove('oculto');
+    const metodos = ['CAJA', 'VALOR', 'PESO', 'VOLUMEN'];
+    const actual = this.cab.metodo_reparto;
+    agregar(vaciar(this.zonaComparacion), 
+      h('div', { class: 'tarjeta-titulo' }, h('h2', null, 'Comparación de métodos de reparto'),
+        h('span', { class: 'chico suave' }, 'Costo de adquisición por unidad (Bs) si todos los gastos se repartieran con cada método.')),
+      h('div', { class: 'tabla-contenedor' }, h('table', null,
+        h('thead', null, h('tr', null, h('th', null, 'Código'), h('th', null, 'Producto'),
+          metodos.map(m => h('th', { class: 'num' + (m === actual ? ' col-destacada' : '') }, NOMBRES_METODO[m] + (m === actual ? ' (actual)' : ''))))),
+        h('tbody', null, this.items.map(it => h('tr', null,
+          h('td', { class: 'mono' }, it.codigo), h('td', null, it.nombre),
+          metodos.map(m => {
+            const v = comp[m] ? comp[m][it.codigo] : null;
+            return h('td', { class: 'num' + (m === actual ? ' col-destacada' : '') }, v === null || v === undefined ? h('span', { class: 'chico suave' }, 'falta dato') : fmt(v));
+          })))))),
+      h('p', { class: 'chico suave', style: { margin: '8px 0 0' } }, '"Falta dato": algún producto no tiene el peso o el volumen de la caja.'));
+  }
+
+  /* ---------- Acciones ---------- */
+
+  async guardar(silencioso) {
+    this.recalcularLuego.cancelar();
+    this.secuencia++;
+    const r = await api('listaGuardar', Object.assign({ id: this.lista.id }, this.pedido()));
+    this.cargarDatos(r);
+    this.dibujar();
+    if (this.gastos.some(g => g.id_nombre_gasto)) this.ctx.recargarCatalogos().catch(() => {});
+    if (!silencioso) aviso('Lista guardada.', 'exito');
+  }
+
+  async cerrarLista() {
+    const ok = await confirmar('Cerrar lista',
+      (this.sucio ? 'Primero se guardarán tus cambios. ' : '') +
+      'Al cerrar, la lista queda fija como historial y ya no se puede editar. Solo un administrador puede reabrirla. ¿Cerrar ' + this.lista.id + '?', 'Cerrar lista');
+    if (!ok) return;
+    if (this.sucio) await this.guardar(true);
+    if (this.calculo && this.calculo.errores && this.calculo.errores.length) {
+      aviso('La lista se guardó, pero no se puede cerrar: corrige los problemas indicados en el resumen.', 'error');
+      return;
+    }
+    await this.cambiarEstado('CERRADA', true);
+  }
+
+  async cambiarEstado(estado, sinPreguntar) {
+    if (!sinPreguntar && estado === 'BORRADOR') {
+      const ok = await confirmar('Reabrir lista', 'La lista volverá a borrador y se podrá editar. ¿Continuar?', 'Reabrir');
+      if (!ok) return;
+    }
+    const r = await api('listaCambiarEstado', { id: this.lista.id, estado });
+    this.cargarDatos(r);
+    this.dibujar();
+    aviso('Lista ' + (estado === 'CERRADA' ? 'cerrada' : estado === 'BORRADOR' ? 'reabierta' : 'anulada') + '.', 'exito');
+  }
+
+  async anular() {
+    const ok = await confirmar('Anular lista', 'La lista quedará anulada: se conserva visible, pero no se podrá editar ni reabrir. ¿Anular ' + this.lista.id + '?', 'Anular', true);
+    if (!ok) return;
+    this.sucio = false;
+    await this.cambiarEstado('ANULADA', true);
+  }
+
+  async duplicar() {
+    if (this.sucio) {
+      const ok = await confirmar('Cambios sin guardar', 'La copia se hace con lo guardado. ¿Guardar primero tus cambios?', 'Guardar y duplicar');
+      if (!ok) return;
+      await this.guardar(true);
+    }
+    const nombre = entrada('Copia de ' + this.lista.nombre);
+    modal({
+      titulo: 'Duplicar ' + this.lista.id,
+      contenido: h('div', null,
+        h('p', { class: 'chico suave', style: { marginTop: 0 } }, 'Se crea una lista nueva con los mismos productos y gastos, el tipo de cambio de hoy y los gastos como estimados.'),
+        campo('Nombre de la lista nueva', nombre)),
+      acciones: [
+        { texto: 'Cancelar' },
+        {
+          texto: 'Duplicar', clase: 'primario', onClick: async () => {
+            const r = await api('listaDuplicar', { id: this.lista.id, nombre: nombre.value });
+            this.sucio = false;
+            location.hash = '#/lista/' + r.lista.id;
+            aviso('Lista duplicada: ' + r.lista.id, 'exito');
+            return true;
+          }
+        }
+      ]
+    });
+  }
+}
