@@ -1,9 +1,9 @@
 /**
  * Jakthapiri — listado de listas de importación y creación de una lista nueva.
  */
-import { api } from '../api.js?v=20261222f';
+import { api } from '../api.js?v=20261222h';
 import { h, agregar, vaciar, fmt, fmtFecha, campo, selector, entrada, entradaNumero, modal, etiqueta, botonAccion, conRetardo,
-  NOMBRES_METODO, NOMBRES_MARGEN, AYUDA_MARGEN, hoyTexto, parseNum } from '../ui.js?v=20261222f';
+  NOMBRES_METODO, NOMBRES_MARGEN, AYUDA_MARGEN, hoyTexto, parseNum } from '../ui.js?v=20261222h';
 
 export async function vistaListas(contenedor, params, ctx) {
   const filtros = { texto: '', estado: '' };
@@ -83,7 +83,8 @@ async function nuevaLista(ctx) {
     grupo = selector(grupos, 'GENERAL');
   }
 
-  const campoMargen = h('label', { class: 'campo' }, h('span', null, 'Margen mínimo por defecto'), margenTipo, margenValor, ayudaMargen);
+  const campoMargen = h('label', { class: 'campo' }, h('span', null, 'Margen sugerido'), margenTipo, margenValor, ayudaMargen,
+    h('span', { class: 'ayuda' }, 'Solo para el precio sugerido: no cambia el costo.'));
   modal({
     titulo: 'Nueva lista de importación',
     contenido: h('div', { class: 'rejilla' },

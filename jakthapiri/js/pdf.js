@@ -2,7 +2,7 @@
  * Jakthapiri — PDF de una lista de importación (tamaño carta, horizontal), con jsPDF y jsPDF-AutoTable.
  * Las bibliotecas se cargan solo la primera vez que se pide un PDF.
  */
-import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222f';
+import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222h';
 
 const URL_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
 const URL_AUTOTABLE = 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js';
@@ -79,7 +79,7 @@ export async function descargarPdfLista(d) {
     ['Proveedor', d.cab.proveedor || '-', 'Fecha de la lista', fmtFecha(d.cab.fecha)],
     ['País de origen', d.cab.pais_origen || '-', 'Moneda de compra', d.cab.moneda_compra],
     ['Tipo de cambio', textoTasas, 'Método de reparto', NOMBRES_METODO[d.cab.metodo_reparto] || d.cab.metodo_reparto],
-    ['Margen de la lista', textoMargen(d.cab.margen_tipo, d.cab.margen_valor), 'Notas', d.cab.notas || '-']
+    ['Margen sugerido', textoMargen(d.cab.margen_tipo, d.cab.margen_valor), 'Notas', d.cab.notas || '-']
   ];
   doc.autoTable({
     startY: 27, margin: { left: margen, right: margen }, theme: 'plain',
@@ -94,7 +94,7 @@ export async function descargarPdfLista(d) {
   const totalMargen = d.resultados.reduce((a, r) => a + (r && r.costo_margen_bob ? r.costo_margen_bob * r.unidades : 0), 0);
   doc.autoTable({
     startY: doc.lastAutoTable.finalY + 3, margin: { left: margen, right: margen }, theme: 'grid',
-    head: [['Productos', 'Total compra', 'Gastos de importación', 'Costo total puesto en tienda', 'Factor de importación', 'Total con margen']],
+    head: [['Productos', 'Total compra', 'Gastos de importación', 'Costo total sin margen (compra + gastos)', 'Factor de importación', 'Precio sugerido total']],
     body: [[
       fmt(tot.items, 0) + ' ítems · ' + fmt(tot.unidades, 0) + ' unidades · ' + String(Math.round((tot.cajas || 0) * 100) / 100).replace('.', ',') + ' cajas',
       fmt(tot.compra_bob) + ' Bs' + enMoneda(tot.compra_bob),
@@ -135,10 +135,10 @@ export async function descargarPdfLista(d) {
   let y = doc.lastAutoTable.finalY + 8;
   if (y > doc.internal.pageSize.getHeight() - 30) { doc.addPage(); y = 16; }
   doc.text('Productos: costo de adquisición', margen, y);
-  let totSubtotal = 0, totGastos = 0, totCosto = 0;
+  let totSubtotal = 0, totGastos = 0, totCosto = 0, totSugerido = 0;
   const filas = d.items.map((it, i) => {
     const r = d.resultados[i];
-    if (!r) return [String(i + 1), it.codigo, it.nombre, '', '', '', '', '', '', '', ''].map(t);
+    if (!r) return [String(i + 1), it.codigo, it.nombre, '', '', '', '', '', '', '', '', ''].map(t);
     const cajas = String(Math.round(r.cajas * 100) / 100).replace('.', ',');
     const cantidad = it.cantidad_por === 'UNIDAD'
       ? fmt(r.unidades, 0) + ' u. (' + cajas + ' cajas)'
@@ -146,26 +146,27 @@ export async function descargarPdfLista(d) {
     totSubtotal += r.valor_compra_bob;
     totGastos += r.gasto_asignado_bob;
     totCosto += r.costo_total_bob;
+    totSugerido += r.costo_margen_total_bob || 0;
     return [
       String(i + 1), it.codigo, it.nombre + (it.marca ? '\n' + it.marca : ''), cantidad,
       fmt(r.precio_unit_moneda) + ' ' + r.moneda_precio,
       fmt(r.precio_unit_moneda * r.unidades) + ' ' + r.moneda_precio + (r.moneda_precio !== base ? '\n' + fmt(r.valor_compra_bob) + ' Bs' : ''),
       fmt(r.compra_unit_bob), fmt(r.gasto_unit_bob) + (r.aumento_pct !== null ? '\n+' + fmt(r.aumento_pct, 1) + ' %' : ''),
-      fmt(r.costo_unit_bob), fmt(r.costo_margen_bob), fmt(r.costo_total_bob)
+      fmt(r.costo_unit_bob), fmt(r.costo_margen_bob), fmt(r.costo_total_bob), fmt(r.costo_margen_total_bob)
     ].map(t);
   });
   doc.autoTable({
     startY: y + 2, margin: { left: margen, right: margen }, theme: 'striped',
-    head: [['#', 'Código', 'Producto', 'Cantidad', 'Precio/u', 'Subtotal compra', 'Compra/u (Bs)', 'Gastos/u (Bs)', 'Costo/u (Bs)', 'Con margen/u (Bs)', 'Costo total (Bs)']],
+    head: [['#', 'Código', 'Producto', 'Cantidad', 'Precio/u', 'Subtotal compra', 'Compra/u (Bs)', 'Gastos/u (Bs)', 'Costo/u (Bs)', 'Precio sugerido/u (Bs)', 'Costo total sin margen (Bs)', 'Precio sugerido total (Bs)']],
     body: filas,
-    foot: [['', '', 'Totales', fmt(tot.unidades, 0) + ' u.', '', fmt(totSubtotal) + ' Bs', '', fmt(totGastos), '', '', fmt(totCosto)].map(t)],
+    foot: [['', '', 'Totales', fmt(tot.unidades, 0) + ' u.', '', fmt(totSubtotal) + ' Bs', '', fmt(totGastos), '', '', fmt(totCosto), fmt(totSugerido)].map(t)],
     headStyles: { fillColor: COLOR, fontSize: 7.5, valign: 'middle' },
     footStyles: { fillColor: [232, 238, 240], textColor: [30, 39, 51], fontSize: 8 },
     styles: { fontSize: 7.8, cellPadding: 1.3, valign: 'middle' },
     columnStyles: {
-      0: { cellWidth: 7 }, 1: { cellWidth: 22 }, 2: { cellWidth: 52 }, 3: { cellWidth: 30 },
+      0: { cellWidth: 6 }, 1: { cellWidth: 20 }, 2: { cellWidth: 44 }, 3: { cellWidth: 28 },
       4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' },
-      8: { halign: 'right', fontStyle: 'bold', fillColor: [227, 241, 243] }, 9: { halign: 'right' }, 10: { halign: 'right', fontStyle: 'bold' }
+      8: { halign: 'right', fontStyle: 'bold', fillColor: [227, 241, 243] }, 9: { halign: 'right' }, 10: { halign: 'right', fontStyle: 'bold' }, 11: { halign: 'right' }
     },
     didParseCell: c => { if (c.section === 'foot' && c.column.index >= 4) c.cell.styles.halign = 'right'; }
   });
@@ -176,7 +177,7 @@ export async function descargarPdfLista(d) {
   doc.setTextColor(...GRIS);
   const notas = [
     'Subtotal compra = unidades x precio por unidad, sin otros costos. Gastos/u = parte de los gastos de importación que carga cada unidad (el % es el aumento sobre el precio de compra).',
-    'Costo/u = compra/u + gastos/u. Costo total = costo/u x unidades. Margen de cada producto: el de la lista salvo que el producto tenga uno propio.'
+    'Costo/u = compra/u + gastos/u. Costo total sin margen = (compra + gastos) de toda la cantidad = costo/u x unidades. Precio sugerido = costo/u + margen sugerido (el de la lista, salvo que el producto tenga uno propio); el margen no cambia el costo.'
   ];
   if (d.errores && d.errores.length) notas.push('ATENCIÓN - problemas en la lista: ' + d.errores.slice(0, 5).join(' '));
   notas.forEach(n => {

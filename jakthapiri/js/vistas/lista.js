@@ -5,14 +5,14 @@
  * se calcula al instante en el navegador con calculo.js, una copia generada automáticamente de
  * Calculo.gs (las mismas fórmulas). Al guardar, el servidor vuelve a calcular y guarda el resultado oficial.
  */
-import { descargarPdfLista } from '../pdf.js?v=20261222f';
-import { calcularLista, compararMetodos } from '../calculo.js?v=20261222f';
-import { api } from '../api.js?v=20261222f';
-import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222f';
+import { descargarPdfLista } from '../pdf.js?v=20261222h';
+import { calcularLista, compararMetodos } from '../calculo.js?v=20261222h';
+import { api } from '../api.js?v=20261222h';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222h';
 import {
   h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
   aviso, avisoError, etiqueta, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
-} from '../ui.js?v=20261222f';
+} from '../ui.js?v=20261222h';
 
 const OTRO = '__otro';
 
@@ -269,8 +269,9 @@ class EditorLista {
         campo('Fecha', enlazar(h('input', { type: 'date', value: this.cab.fecha, disabled: dis }), 'fecha', 'change')),
         campo('Moneda de compra', moneda, 'Moneda de los precios de los productos.'),
         h('label', { class: 'campo' }, h('span', null, 'Método de reparto'), metodo, ayudaMetodo),
-        h('label', { class: 'campo' }, h('span', null, 'Margen mínimo de la lista'), margenTipo,
-          enlazar(entradaNumero(this.cab.margen_valor, { disabled: dis }), 'margen_valor'), ayudaMargen),
+        h('label', { class: 'campo' }, h('span', null, 'Margen sugerido de la lista'), margenTipo,
+          enlazar(entradaNumero(this.cab.margen_valor, { disabled: dis }), 'margen_valor'), ayudaMargen,
+          h('span', { class: 'ayuda' }, 'Solo sirve para el precio sugerido: no cambia el costo de adquisición.')),
         campo('Notas', enlazar(h('textarea', { disabled: dis, rows: 2 }, this.cab.notas || ''), 'notas'), null, 'ancho-2')));
   }
 
@@ -361,7 +362,7 @@ class EditorLista {
         subtotal: h('td', { class: 'num col-res' }),
         compra: h('td', { class: 'num col-res' }), gasto: h('td', { class: 'num col-res' }),
         costo: h('td', { class: 'num col-res col-destacada' }), margen: h('td', { class: 'num col-res' }),
-        caja: h('td', { class: 'num col-res' }), mercado: h('div', { class: 'chico suave' }), error: h('span')
+        caja: h('td', { class: 'num col-res fuerte' }), sugeridoTotal: h('td', { class: 'num col-res' }), mercado: h('div', { class: 'chico suave' }), error: h('span')
       };
       const unidCaja = parseNum(it.unid_caja);
       const pintarCantidad = () => {
@@ -420,7 +421,7 @@ class EditorLista {
         mostrarCaja ? h('td', null, enlazar(entradaNumero(it.peso_caja_kg, { disabled: dis, style: { width: '70px' } }), 'peso_caja_kg')) : null,
         mostrarCaja ? h('td', null, enlazar(entradaNumero(it.volumen_caja_m3, { disabled: dis, style: { width: '80px' } }), 'volumen_caja_m3')) : null,
         h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } }, margenTipo, margenValor)),
-        refs.compra, refs.gasto, refs.costo, refs.margen, refs.caja,
+        refs.compra, refs.gasto, refs.costo, refs.margen, refs.caja, refs.sugeridoTotal,
         h('td', null, enlazar(entradaNumero(it.precio_mercado_bob, { disabled: dis, style: { width: '84px' }, placeholder: 'opcional',
           title: 'Precio de venta por unidad en el mercado local, para comparar' }), 'precio_mercado_bob'), refs.mercado),
         h('td', { class: 'no-imprimir' }, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } },
@@ -432,14 +433,14 @@ class EditorLista {
 
     this.pieItems = {
       unidades: h('td', { class: 'num' }), subtotal: h('td', { class: 'num' }), gasto: h('td', { class: 'num' }),
-      costo: h('td', { class: 'num' })
+      costo: h('td', { class: 'num fuerte' }), sugerido: h('td', { class: 'num' })
     };
     const p = this.pieItems;
     const pie = h('tfoot', null, h('tr', null,
       h('td', { colspan: 3 }, 'Totales del pedido'),
       p.unidades, h('td'), h('td'), p.subtotal,
       mostrarCaja ? h('td') : null, mostrarCaja ? h('td') : null, h('td'),
-      h('td'), p.gasto, h('td', { class: 'col-destacada' }), h('td'), p.costo, h('td'), h('td', { class: 'no-imprimir' })));
+      h('td'), p.gasto, h('td', { class: 'col-destacada' }), h('td'), p.costo, p.sugerido, h('td'), h('td', { class: 'no-imprimir' })));
 
     const buscador = this.editable ? this.crearBuscador() : null;
     const toggleCaja = h('label', { class: 'check no-imprimir' },
@@ -459,10 +460,11 @@ class EditorLista {
           h('th', { class: 'num', title: 'Unidades por caja cerrada (del catálogo)' }, 'Unid./caja'),
           h('th', null, 'Precio por unidad'), h('th', { class: 'num col-res', title: 'Unidades × precio por unidad, sin otros costos' }, 'Subtotal compra'),
           mostrarCaja ? h('th', null, 'Peso caja (kg)') : null, mostrarCaja ? h('th', null, 'Vol. caja (m³)') : null,
-          h('th', null, 'Margen'),
+          h('th', { title: 'Solo para el precio sugerido: no cambia el costo' }, 'Margen sugerido'),
           h('th', { class: 'num col-res' }, 'Compra/u (Bs)'), h('th', { class: 'num col-res', title: 'Gastos de importación que carga cada unidad' }, 'Gastos/u (Bs)'),
-          h('th', { class: 'num col-res col-destacada' }, 'Costo/u (Bs)'), h('th', { class: 'num col-res' }, 'Con margen/u (Bs)'),
-          h('th', { class: 'num col-res', title: 'Costo de toda la cantidad del producto: costo por unidad × unidades' }, 'Costo total (Bs)'),
+          h('th', { class: 'num col-res col-destacada' }, 'Costo/u (Bs)'), h('th', { class: 'num col-res', title: 'Costo por unidad + margen sugerido. No cambia el costo de adquisición.' }, 'Precio sugerido/u (Bs)'),
+          h('th', { class: 'num col-res', title: 'Costo real de toda la cantidad: (compra + gastos de importación) × unidades. Sin margen.' }, 'Costo total sin margen (Bs)'),
+          h('th', { class: 'num col-res', title: 'Precio sugerido por unidad × unidades' }, 'Precio sugerido total (Bs)'),
           h('th', null, 'Mercado (Bs)'), h('th', { class: 'no-imprimir' }))),
         h('tbody', null, filas), pie))
         : h('div', { class: 'tabla-vacia' }, this.editable ? 'Busca un producto del catálogo para agregarlo a la lista.' : 'La lista no tiene productos.'),
@@ -788,7 +790,7 @@ class EditorLista {
       const chico = texto => h('div', { class: 'chico suave' }, texto);
       if (!r) {
         completo = false;
-        ['subtotal', 'compra', 'gasto', 'costo', 'margen', 'caja'].forEach(k => poner(refs[k], '…'));
+        ['subtotal', 'compra', 'gasto', 'costo', 'margen', 'caja', 'sugeridoTotal'].forEach(k => poner(refs[k], '…'));
         vaciar(refs.error);
         refs.fila.classList.remove('con-error');
         return;
@@ -803,8 +805,11 @@ class EditorLista {
       poner(refs.margen, fmt(r.costo_margen_bob),
         r.margen_tipo === 'MANUAL' && r.recargo_equivalente !== null ? chico('= ' + fmt(r.recargo_equivalente, 1) + ' %')
           : chico(etiquetaMargen(r)));
+      // Costo total sin margen = compra de toda la cantidad + todos los gastos que le tocan.
       poner(refs.caja, fmt(r.costo_total_bob),
-        chico(fmt(r.unidades, 0) + ' unid.' + (r.costo_margen_total_bob !== null && r.costo_margen_total_bob !== undefined ? ' · con margen ' + fmt(r.costo_margen_total_bob) : '')));
+        chico('compra ' + fmt(r.valor_compra_bob) + ' + gastos ' + fmt(r.gasto_asignado_bob)));
+      poner(refs.sugeridoTotal, r.costo_margen_total_bob === null || r.costo_margen_total_bob === undefined ? '—' : fmt(r.costo_margen_total_bob),
+        chico(fmt(r.unidades, 0) + ' unid. × ' + fmt(r.costo_margen_bob)));
       if (r.diferencia_mercado_bob === null || r.diferencia_mercado_bob === undefined) refs.mercado.textContent = '';
       else {
         const d = r.diferencia_mercado_bob;
@@ -826,7 +831,8 @@ class EditorLista {
       agregar(vaciar(p.unidades), completo ? fmt(totUnid, 0) : '…', h('div', { class: 'chico suave' }, 'unidades'));
       total(p.subtotal, totCompra, 'total compra (Bs)');
       total(p.gasto, totGasto, 'total gastos');
-      agregar(vaciar(p.costo), completo ? fmt(totCosto) : '…', h('div', { class: 'chico suave' }, 'costo total · con margen ' + (completo ? fmt(totMargen) : '…')));
+      total(p.costo, totCosto, 'costo total sin margen');
+      total(p.sugerido, totMargen, 'precio sugerido total');
     }
     let totalGastos = 0, gastosCompletos = true;
     (this.refsGastos || []).forEach((refs, i) => {
@@ -882,11 +888,11 @@ class EditorLista {
           linea('Compra por unidad', fmt(r.compra_unit_bob) + ' Bs'),
           linea('+ Gastos por unidad', fmt(r.gasto_unit_bob) + ' Bs' + (r.aumento_pct !== null ? ' (+' + fmt(r.aumento_pct, 1) + ' %)' : '')),
           linea('= Costo de adquisición por unidad', fmt(r.costo_unit_bob) + ' Bs', true),
-          linea('Costo total de la cantidad (' + fmt(r.unidades, 0) + ' unidades)', fmt(r.costo_total_bob) + ' Bs', true),
-          linea('Margen', etiquetaMargen(r)),
-          linea('Costo con margen por unidad', fmt(r.costo_margen_bob) + ' Bs', true),
-          linea('Costo con margen de la cantidad', fmt(r.costo_margen_total_bob) + ' Bs'),
-          r.precio_mercado_bob !== null ? linea('Precio de mercado por unidad', fmt(r.precio_mercado_bob) + ' Bs (diferencia con el costo con margen: ' + fmt(r.diferencia_mercado_bob) + ' Bs)') : null))),
+          linea('Costo total sin margen (' + fmt(r.unidades, 0) + ' unidades)', fmt(r.valor_compra_bob) + ' compra + ' + fmt(r.gasto_asignado_bob) + ' gastos = ' + fmt(r.costo_total_bob) + ' Bs', true),
+          linea('Margen sugerido (no cambia el costo)', etiquetaMargen(r)),
+          linea('Precio sugerido por unidad', fmt(r.costo_margen_bob) + ' Bs', true),
+          linea('Precio sugerido de la cantidad', fmt(r.costo_margen_total_bob) + ' Bs'),
+          r.precio_mercado_bob !== null ? linea('Precio de mercado por unidad', fmt(r.precio_mercado_bob) + ' Bs (diferencia con el precio sugerido: ' + fmt(r.diferencia_mercado_bob) + ' Bs)') : null))),
       acciones: [{ texto: 'Cerrar' }]
     });
   }
@@ -905,7 +911,8 @@ class EditorLista {
         ind('Productos', fmt(t.items, 0), fmt(t.cajas, 0) + ' cajas · ' + fmt(t.unidades, 0) + ' unidades'),
         ind('Compra (Bs)', fmt(t.compra_bob), tasa ? fmt(t.compra_bob / tasa) + ' ' + moneda : null),
         ind('Gastos de importación (Bs)', fmt(t.gastos_bob), tasa ? fmt(t.gastos_bob / tasa) + ' ' + moneda : null),
-        ind('Costo total puesto en tienda (Bs)', fmt(t.costo_bob), tasa ? fmt(t.costo_bob / tasa) + ' ' + moneda : null),
+        ind('Costo total sin margen (Bs)', fmt(t.costo_bob), 'compra + gastos' + (tasa ? ' · ' + fmt(t.costo_bob / tasa) + ' ' + moneda : '')),
+        ind('Precio sugerido total (Bs)', fmt((this.resItems || []).reduce((a, r) => a + (r && r.costo_margen_total_bob ? r.costo_margen_total_bob : 0), 0)), 'con el margen sugerido'),
         ind('Factor de importación', t.factor_importacion ? fmt(t.factor_importacion, 3) : '—', 'Costo ÷ compra'),
         ind('Tipo de cambio de compra', tasa ? fmt(tasa, 4) : '—', tasa ? 'Bs por 1 ' + moneda : 'falta la tasa')),
       mensaje('error', this.editable ? 'Para cerrar la lista corrige:' : 'Problemas:', this.calculo && this.calculo.errores),

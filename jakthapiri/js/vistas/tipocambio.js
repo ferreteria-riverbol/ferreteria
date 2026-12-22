@@ -1,8 +1,8 @@
 /**
  * Jakthapiri — tipo de cambio: tasas actuales, actualización desde el BCB, historial y tasa manual (admin general).
  */
-import { api } from '../api.js?v=20261222f';
-import { h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, campo, selector, entradaNumero, aviso, etiqueta, botonAccion, hoyTexto } from '../ui.js?v=20261222f';
+import { api } from '../api.js?v=20261222h';
+import { h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, campo, selector, entradaNumero, aviso, etiqueta, botonAccion, hoyTexto } from '../ui.js?v=20261222h';
 
 export async function vistaTipoCambio(contenedor, params, ctx) {
   const zonaActual = h('div');

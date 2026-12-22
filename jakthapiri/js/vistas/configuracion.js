@@ -2,8 +2,8 @@
  * Jakthapiri — configuración: nombres de gasto, categorías, monedas, unidades y ajustes generales.
  * Cada sección aparece según los permisos del usuario.
  */
-import { api } from '../api.js?v=20261222f';
-import { h, agregar, vaciar, campo, entrada, modal, aviso, etiqueta, botonAccion, NOMBRES_METODO, NOMBRES_MARGEN } from '../ui.js?v=20261222f';
+import { api } from '../api.js?v=20261222h';
+import { h, agregar, vaciar, campo, entrada, modal, aviso, etiqueta, botonAccion, NOMBRES_METODO, NOMBRES_MARGEN } from '../ui.js?v=20261222h';
 
 export async function vistaConfiguracion(contenedor, params, ctx) {
   const p = ctx.permisos;
@@ -117,8 +117,8 @@ export async function vistaConfiguracion(contenedor, params, ctx) {
       moneda_compra_defecto: 'Moneda de compra preseleccionada',
       horas_sesion: 'Horas que dura una sesión',
       metodo_reparto_defecto: 'Método de reparto por defecto',
-      margen_tipo_defecto: 'Tipo de margen por defecto',
-      margen_valor_defecto: 'Valor del margen por defecto',
+      margen_tipo_defecto: 'Tipo de margen sugerido por defecto',
+      margen_valor_defecto: 'Valor del margen sugerido por defecto',
       fuente_tc_principal: 'Fuente principal del tipo de cambio',
       url_pagina: 'Dirección de la página'
     };
