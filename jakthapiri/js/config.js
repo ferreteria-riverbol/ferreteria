@@ -6,5 +6,5 @@
  */
 export const API_URL = 'https://script.google.com/macros/s/AKfycby-taQfnBjWcZReVPx1MzN3nfWtFA5KU8Z28vFw9nrUrucRPwAlm2vcEPZX_-_8vE8P6Q/exec';
 
-/** Nombre que se muestra mientras carga la configuración del servidor. */
+/** Nombre que se muestra mientras carga la configuración del servidor.   */
 export const NOMBRE_SISTEMA = 'Jakthapiri';
