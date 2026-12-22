@@ -1,9 +1,9 @@
 /**
  * Jakthapiri — catálogo general de productos: búsqueda, alta, edición y carga masiva desde Excel o CSV.
  */
-import { api } from '../api.js?v=20261222c';
-import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222c';
-import { h, agregar, vaciar, fmt, campo, selector, entrada, entradaNumero, modal, aviso, avisoError, etiqueta, botonAccion, conRetardo } from '../ui.js?v=20261222c';
+import { api } from '../api.js?v=20261222d';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222d';
+import { h, agregar, vaciar, fmt, campo, selector, entrada, entradaNumero, modal, aviso, avisoError, etiqueta, botonAccion, conRetardo } from '../ui.js?v=20261222d';
 
 const CAMPOS = [
   ['codigo', 'Código', 'texto'], ['nombre', 'Nombre', 'texto'], ['marca', 'Marca', 'texto'], ['categoria', 'Categoría', 'categoria'],

@@ -2,14 +2,16 @@
  * Jakthapiri — editor de una lista de importación.
  *
  * Los cambios se guardan en el navegador hasta pulsar "Guardar". Mientras tanto, cada cambio
- * pide al servidor un cálculo de vista previa (listaCalcular): las fórmulas viven solo en el servidor.
+ * se calcula al instante en el navegador con calculo.js, una copia generada automáticamente de
+ * Calculo.gs (las mismas fórmulas). Al guardar, el servidor vuelve a calcular y guarda el resultado oficial.
  */
-import { api } from '../api.js?v=20261222c';
-import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222c';
+import { calcularLista, compararMetodos } from '../calculo.js?v=20261222d';
+import { api } from '../api.js?v=20261222d';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222d';
 import {
   h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
   aviso, avisoError, etiqueta, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
-} from '../ui.js?v=20261222c';
+} from '../ui.js?v=20261222d';
 
 const OTRO = '__otro';
 
@@ -24,10 +26,16 @@ class EditorLista {
     this.contenedor = contenedor;
     this.ctx = ctx;
     this.secuencia = 0;
-    this.recalcularLuego = conRetardo(() => this.recalcular(), 700);
+    this.recalcularLuego = conRetardo(() => this.recalcular(), 120);
+    this.tasasDelDia = {};
     this.cargarDatos(datos);
     ctx.hayCambios = () => this.sucio;
-    if (this.editable) cargarProductos().catch(() => {});
+    if (this.editable) {
+      cargarProductos().catch(() => {});
+      api('tipoCambioActual', {}, { silencioso: true }).then(r => {
+        r.tasas.forEach(t => { if (t.tasa) this.tasasDelDia[t.moneda] = t.tasa; });
+      }).catch(() => {});
+    }
   }
 
   /* ---------- Estado ---------- */
@@ -42,7 +50,6 @@ class EditorLista {
       metodo_reparto: l.metodo_reparto, margen_tipo: l.margen_tipo, margen_valor: numEditable(l.margen_valor), notas: l.notas,
       calculo_automatico: !!l.calculo_automatico
     };
-    this.desactualizado = false;
     this.tasas = {};
     Object.keys(l.tasas || {}).forEach(m => { this.tasas[m] = numEditable(l.tasas[m].usada); });
     this.items = d.items.map(it => ({
@@ -50,7 +57,9 @@ class EditorLista {
       cantidad_por: it.cantidad_por || 'CAJA', cantidad: numEditable(it.cantidad !== undefined && it.cantidad !== '' ? it.cantidad : it.cajas),
       moneda_precio: it.moneda_precio || l.moneda_compra, unid_caja: numEditable(it.unid_caja),
       peso_caja_kg: numEditable(it.peso_caja_kg), volumen_caja_m3: numEditable(it.volumen_caja_m3),
-      precio: numEditable(it.precio), precio_por: it.precio_por || 'UNIDAD',
+      // El precio siempre es por unidad: un precio guardado por caja se convierte.
+      precio: numEditable(it.precio_por === 'CAJA' && Number(it.unid_caja) > 0 ? Math.round(it.precio / it.unid_caja * 1e6) / 1e6 : it.precio),
+      precio_por: 'UNIDAD',
       margen_tipo: it.margen_tipo || '', margen_valor: numEditable(it.margen_valor),
       precio_mercado_bob: numEditable(it.precio_mercado_bob)
     }));
@@ -95,44 +104,53 @@ class EditorLista {
     this.sucio = true;
     this.actualizarIndicadorGuardado();
     if (estructura) { this.dibujarItems(); this.dibujarGastos(); }
-    if (this.cab.calculo_automatico) {
-      this.recalcularLuego();
-    } else {
-      this.desactualizado = true;
-      this.marcarDesactualizado();
-    }
+    this.recalcularLuego();
   }
 
-  /** Atenúa los resultados cuando hay cambios que todavía no se calcularon (cálculo manual). */
-  marcarDesactualizado() {
-    this.contenedor.classList.toggle('resultados-viejos', this.desactualizado);
-    if (this.avisoCalcular) this.avisoCalcular.classList.toggle('oculto', !this.desactualizado);
+  /** Datos para las fórmulas, a partir de lo que hay en pantalla. */
+  datosCalculo() {
+    const num = v => { const n = parseNum(v); return isNaN(n) ? 0 : n; };
+    const numOVacio = v => { const n = parseNum(v); return isNaN(n) ? '' : n; };
+    const tasas = Object.assign({}, this.tasasDelDia);
+    Object.keys(this.tasas).forEach(m => { const n = parseNum(this.tasas[m]); if (n > 0) tasas[m] = n; });
+    const nombres = {};
+    this.ctx.catalogos.nombresGasto.forEach(n => { nombres[n.id] = n.nombre; });
+    return {
+      cab: {
+        moneda_compra: this.cab.moneda_compra, monedaBase: this.lista.monedaBase, tasas: tasas,
+        metodo_reparto: this.cab.metodo_reparto, margen_tipo: this.cab.margen_tipo, margen_valor: num(this.cab.margen_valor)
+      },
+      items: this.items.map(it => {
+        const cantidad = num(it.cantidad), unidCaja = num(it.unid_caja) || 1;
+        return {
+          codigo: it.codigo, nombre: it.nombre,
+          cajas: it.cantidad_por === 'UNIDAD' ? cantidad / unidCaja : cantidad,
+          unidades: it.cantidad_por === 'UNIDAD' ? cantidad : cantidad * unidCaja,
+          unid_caja: unidCaja, moneda_precio: it.moneda_precio, precio: num(it.precio), precio_por: 'UNIDAD',
+          peso_caja_kg: numOVacio(it.peso_caja_kg), volumen_caja_m3: numOVacio(it.volumen_caja_m3),
+          margen_tipo: it.margen_tipo, margen_valor: it.margen_tipo ? numOVacio(it.margen_valor) : '',
+          precio_mercado_bob: numOVacio(it.precio_mercado_bob)
+        };
+      }),
+      gastos: this.gastos.map(g => ({
+        id: g.id, nombre: g.id_nombre_gasto ? (nombres[g.id_nombre_gasto] || g.nombre) : (g.nombre || 'Gasto sin nombre'),
+        moneda: g.moneda, monto: num(g.monto), tasa: numOVacio(g.tasa), aplica_a: g.aplica_a, metodo_reparto: g.metodo_reparto
+      }))
+    };
   }
 
-  async calcularAhora() {
-    this.recalcularLuego.cancelar();
-    await this.recalcular();
-  }
-
-  async recalcular() {
+  /** Cálculo instantáneo en el navegador. */
+  recalcular() {
     if (!this.editable) return;
-    const n = ++this.secuencia;
-    this.indicadorCalculo(true);
     try {
-      const r = await api('listaCalcular', Object.assign({ id: this.lista.id }, this.pedido()), { silencioso: true });
-      if (n !== this.secuencia) return;
+      const d = this.datosCalculo();
+      this.calculo = calcularLista(d.cab, d.items, d.gastos);
+      this.comparacion = compararMetodos(d.cab, d.items, d.gastos);
+      this.resItems = this.calculo.items;
+      this.resGastos = this.calculo.gastos;
       this.errorCalculo = '';
-      this.calculo = r.calculo;
-      this.comparacion = r.comparacion;
-      this.resItems = r.calculo.items;
-      this.resGastos = r.calculo.gastos;
-      this.desactualizado = false;
-      this.marcarDesactualizado();
     } catch (err) {
-      if (n !== this.secuencia) return;
       this.errorCalculo = err.message;
-    } finally {
-      if (n === this.secuencia) this.indicadorCalculo(false);
     }
     this.actualizarResultados();
   }
@@ -162,7 +180,6 @@ class EditorLista {
     this.spinner = h('span', { class: 'chico suave oculto' }, h('span', { class: 'girando' }), ' calculando…');
     const botones = [];
     if (this.editable) {
-      botones.push(botonAccion('Calcular', '', () => this.calcularAhora()));
       botones.push(botonAccion('Guardar', 'primario', () => this.guardar()));
       botones.push(botonAccion('Cerrar lista', '', () => this.cerrarLista()));
     }
@@ -176,7 +193,6 @@ class EditorLista {
       h('h1', null, h('span', { class: 'mono' }, l.id), ' · ', l.nombre),
       etiqueta(l.estado),
       this.indicadorGuardado, this.spinner,
-      this.avisoCalcular = h('span', { class: 'etiqueta BORRADOR oculto' }, 'Pulsa Calcular para ver los resultados'),
       h('div', { class: 'espacio' }),
       h('div', { class: 'fila no-imprimir' }, botones));
     this.actualizarIndicadorGuardado();
@@ -238,17 +254,7 @@ class EditorLista {
         h('label', { class: 'campo' }, h('span', null, 'Método de reparto'), metodo, ayudaMetodo),
         h('label', { class: 'campo' }, h('span', null, 'Margen mínimo de la lista'), margenTipo,
           enlazar(entradaNumero(this.cab.margen_valor, { disabled: dis }), 'margen_valor'), ayudaMargen),
-        campo('Notas', enlazar(h('textarea', { disabled: dis, rows: 2 }, this.cab.notas || ''), 'notas'), null, 'ancho-2'),
-        h('label', { class: 'campo' }, h('span', null, 'Cálculo'),
-          h('label', { class: 'check' }, (() => {
-            const cb = h('input', { type: 'checkbox', checked: this.cab.calculo_automatico, disabled: dis });
-            cb.addEventListener('change', () => {
-              this.cab.calculo_automatico = cb.checked;
-              this.cambio(false);
-            });
-            return cb;
-          })(), 'Calcular automáticamente al cambiar datos'),
-          h('span', { class: 'ayuda' }, 'Si está apagado, usa el botón "Calcular". Guardar siempre calcula.'))));
+        campo('Notas', enlazar(h('textarea', { disabled: dis, rows: 2 }, this.cab.notas || ''), 'notas'), null, 'ancho-2')));
   }
 
   /* ---------- Tipos de cambio ---------- */
@@ -326,6 +332,7 @@ class EditorLista {
     const c = this.ctx.catalogos;
     const mostrarCaja = this.mostrarCaja || false;
     const monedas = c.monedas.map(m => ({ valor: m.codigo, texto: m.codigo }));
+    const corto = { RECARGO: 'Recargo %', MARGEN: 'Margen %', MONTO: 'Monto Bs', MANUAL: 'Manual' };
 
     const filas = this.items.map((it, i) => {
       const enlazar = (control, campoItem, evento = 'input', despues) => {
@@ -333,44 +340,47 @@ class EditorLista {
         return control;
       };
       const refs = {
-        conversion: h('div', { class: 'chico suave' }),
+        conversion: h('div', { class: 'chico suave' }), unidCaja: h('td', { class: 'num' }),
+        subtotal: h('td', { class: 'num col-res' }),
         compra: h('td', { class: 'num col-res' }), gasto: h('td', { class: 'num col-res' }),
         costo: h('td', { class: 'num col-res col-destacada' }), margen: h('td', { class: 'num col-res' }),
         caja: h('td', { class: 'num col-res' }), error: h('span')
       };
-      const pintarConversion = () => {
-        const n = parseNum(it.cantidad), u = parseNum(it.unid_caja);
-        if (isNaN(n) || isNaN(u) || u <= 0) { refs.conversion.textContent = ''; return; }
+      const unidCaja = parseNum(it.unid_caja);
+      const pintarCantidad = () => {
+        const n = parseNum(it.cantidad);
+        // Unid./caja se muestra solo al comprar por caja cerrada.
+        refs.unidCaja.textContent = it.cantidad_por === 'CAJA' ? fmt(unidCaja, 0) : '—';
+        if (isNaN(n) || !(unidCaja > 0)) { refs.conversion.textContent = ''; return; }
         refs.conversion.textContent = it.cantidad_por === 'UNIDAD'
-          ? '= ' + fmtCorto(n / u) + ' cajas'
-          : '= ' + fmt(n * u, 0) + ' unidades';
+          ? '= ' + fmtCorto(n / unidCaja) + ' cajas de ' + fmt(unidCaja, 0)
+          : '= ' + fmt(n * unidCaja, 0) + ' unidades';
       };
-      const cantidadPor = selector([{ valor: 'CAJA', texto: 'Cajas' }, { valor: 'UNIDAD', texto: 'Unidades' }], it.cantidad_por, { disabled: dis });
+      const cantidadPor = selector([
+        { valor: 'CAJA', texto: 'Cajas (' + fmt(unidCaja, 0) + ' unid.)' },
+        { valor: 'UNIDAD', texto: 'Unidades' }
+      ], it.cantidad_por, { disabled: dis });
       const cantidad = entradaNumero(it.cantidad, { disabled: dis, style: { width: '70px' } });
       cantidadPor.addEventListener('change', () => {
-        // Al cambiar de cajas a unidades (o al revés) se convierte la cantidad escrita.
-        const n = parseNum(it.cantidad), u = parseNum(it.unid_caja);
-        if (!isNaN(n) && u > 0) {
-          const nuevo = cantidadPor.value === 'UNIDAD' ? n * u : n / u;
-          it.cantidad = numEditable(Number.isInteger(nuevo) ? nuevo : Math.round(nuevo));
+        // Al cambiar entre cajas y unidades se convierte la cantidad escrita.
+        const n = parseNum(it.cantidad);
+        if (!isNaN(n) && unidCaja > 0) {
+          const nuevo = cantidadPor.value === 'UNIDAD' ? n * unidCaja : Math.max(1, Math.round(n / unidCaja));
+          it.cantidad = numEditable(nuevo);
           cantidad.value = it.cantidad;
         }
         it.cantidad_por = cantidadPor.value;
-        pintarConversion();
+        pintarCantidad();
         this.cambio(false);
       });
-      enlazar(cantidad, 'cantidad', 'input', pintarConversion);
-      const unidCaja = enlazar(entradaNumero(it.unid_caja, { disabled: dis, style: { width: '64px' } }), 'unid_caja', 'input', pintarConversion);
-      pintarConversion();
+      enlazar(cantidad, 'cantidad', 'input', pintarCantidad);
+      pintarCantidad();
 
       const monedaPrecio = selector(monedas, it.moneda_precio, { disabled: dis, title: 'Moneda del precio. En BOB no se convierte.' });
       enlazar(monedaPrecio, 'moneda_precio', 'change', () => this.dibujarTasas());
-      const precioPor = selector([{ valor: 'UNIDAD', texto: 'por unidad' }, { valor: 'CAJA', texto: 'por caja' }], it.precio_por, { disabled: dis });
-      enlazar(precioPor, 'precio_por', 'change');
 
       const margenValor = entradaNumero(it.margen_valor, { disabled: dis, style: { width: '64px' }, class: 'num' + (it.margen_tipo ? '' : ' oculto') });
       enlazar(margenValor, 'margen_valor');
-      const corto = { RECARGO: 'Recargo %', MARGEN: 'Margen %', MONTO: 'Monto Bs', MANUAL: 'Manual' };
       const margenTipo = selector([{ valor: '', texto: 'De la lista' }].concat(c.tiposMargen.map(t => ({ valor: t, texto: corto[t] || NOMBRES_MARGEN[t] }))),
         it.margen_tipo, { disabled: dis, style: { minWidth: '110px' }, title: it.margen_tipo ? AYUDA_MARGEN[it.margen_tipo] : 'Usa el margen de la lista' });
       margenTipo.addEventListener('change', () => {
@@ -386,9 +396,10 @@ class EditorLista {
         h('td', { class: 'mono' }, it.codigo),
         h('td', null, h('div', null, it.nombre), h('div', { class: 'chico suave' }, [it.marca, it.unidad].filter(Boolean).join(' · '))),
         h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } }, cantidad, cantidadPor), refs.conversion),
-        h('td', null, unidCaja),
+        refs.unidCaja,
         h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } },
-          enlazar(entradaNumero(it.precio, { disabled: dis, style: { width: '84px' } }), 'precio'), monedaPrecio), precioPor),
+          enlazar(entradaNumero(it.precio, { disabled: dis, style: { width: '84px' }, placeholder: '0,00' }), 'precio'), monedaPrecio)),
+        refs.subtotal,
         mostrarCaja ? h('td', null, enlazar(entradaNumero(it.peso_caja_kg, { disabled: dis, style: { width: '70px' } }), 'peso_caja_kg')) : null,
         mostrarCaja ? h('td', null, enlazar(entradaNumero(it.volumen_caja_m3, { disabled: dis, style: { width: '80px' } }), 'volumen_caja_m3')) : null,
         h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } }, margenTipo, margenValor)),
@@ -402,15 +413,15 @@ class EditorLista {
     });
 
     this.pieItems = {
-      unidades: h('td', { class: 'num' }), compra: h('td', { class: 'num' }), gasto: h('td', { class: 'num' }),
+      unidades: h('td', { class: 'num' }), subtotal: h('td', { class: 'num' }), gasto: h('td', { class: 'num' }),
       costo: h('td', { class: 'num col-destacada' }), margen: h('td', { class: 'num' })
     };
     const p = this.pieItems;
     const pie = h('tfoot', null, h('tr', null,
       h('td', { colspan: 3 }, 'Totales del pedido'),
-      p.unidades, h('td'), h('td'),
+      p.unidades, h('td'), h('td'), p.subtotal,
       mostrarCaja ? h('td') : null, mostrarCaja ? h('td') : null, h('td'),
-      p.compra, p.gasto, p.costo, p.margen, h('td'), h('td'), h('td', { class: 'no-imprimir' })));
+      h('td'), p.gasto, p.costo, p.margen, h('td'), h('td'), h('td', { class: 'no-imprimir' })));
 
     const buscador = this.editable ? this.crearBuscador() : null;
     const toggleCaja = h('label', { class: 'check no-imprimir' },
@@ -426,8 +437,9 @@ class EditorLista {
         toggleCaja),
       this.items.length ? h('div', { class: 'tabla-contenedor' }, h('table', null,
         h('thead', null, h('tr', null,
-          h('th', null, '#'), h('th', null, 'Código'), h('th', null, 'Producto'), h('th', null, 'Cantidad'), h('th', null, 'Unid./caja'),
-          h('th', null, 'Precio de compra'),
+          h('th', null, '#'), h('th', null, 'Código'), h('th', null, 'Producto'), h('th', null, 'Cantidad'),
+          h('th', { class: 'num', title: 'Unidades por caja cerrada (del catálogo)' }, 'Unid./caja'),
+          h('th', null, 'Precio por unidad'), h('th', { class: 'num col-res', title: 'Unidades × precio por unidad, sin otros costos' }, 'Subtotal compra'),
           mostrarCaja ? h('th', null, 'Peso caja (kg)') : null, mostrarCaja ? h('th', null, 'Vol. caja (m³)') : null,
           h('th', null, 'Margen'),
           h('th', { class: 'num col-res' }, 'Compra/u (Bs)'), h('th', { class: 'num col-res', title: 'Gastos de importación que carga cada unidad' }, 'Gastos/u (Bs)'),
@@ -437,7 +449,7 @@ class EditorLista {
         h('tbody', null, filas), pie))
         : h('div', { class: 'tabla-vacia' }, this.editable ? 'Busca un producto del catálogo para agregarlo a la lista.' : 'La lista no tiene productos.'),
       this.items.length ? h('p', { class: 'chico suave', style: { margin: '8px 0 0' } },
-        'Gastos/u: cuánto suma a cada unidad el reparto de los gastos (el % es el aumento sobre el precio de compra). Pulsa "Ver" para el detalle de cada producto.') : null);
+        'Subtotal compra: unidades × precio por unidad, sin otros costos. Gastos/u: lo que suma a cada unidad el reparto de los gastos (el % es el aumento sobre el precio de compra). "Ver" muestra el detalle.') : null);
   }
 
   crearBuscador() {
@@ -758,12 +770,14 @@ class EditorLista {
       const chico = texto => h('div', { class: 'chico suave' }, texto);
       if (!r) {
         completo = false;
-        ['compra', 'gasto', 'costo', 'margen', 'caja'].forEach(k => poner(refs[k], '…'));
+        ['subtotal', 'compra', 'gasto', 'costo', 'margen', 'caja'].forEach(k => poner(refs[k], '…'));
         vaciar(refs.error);
         refs.fila.classList.remove('con-error');
         return;
       }
       const moneda = r.moneda_precio;
+      poner(refs.subtotal, fmt(r.precio_unit_moneda * r.unidades) + ' ' + moneda,
+        moneda !== this.lista.monedaBase ? chico(fmt(r.valor_compra_bob) + ' Bs') : null);
       poner(refs.compra, fmt(r.compra_unit_bob), moneda && moneda !== this.lista.monedaBase && r.tasa_precio
         ? chico(fmt(r.precio_unit_moneda) + ' ' + moneda + ' × ' + fmt(r.tasa_precio, 4)) : chico('sin conversión'));
       poner(refs.gasto, fmt(r.gasto_unit_bob), r.aumento_pct === null || r.aumento_pct === undefined ? null : chico('+' + fmt(r.aumento_pct, 1) + ' %'));
@@ -785,7 +799,7 @@ class EditorLista {
       const p = this.pieItems;
       const total = (celda, v, nota) => agregar(vaciar(celda), completo ? fmt(v) : '…', h('div', { class: 'chico suave' }, nota));
       agregar(vaciar(p.unidades), completo ? fmt(totUnid, 0) : '…', h('div', { class: 'chico suave' }, 'unidades'));
-      total(p.compra, totCompra, 'total compra');
+      total(p.subtotal, totCompra, 'total compra (Bs)');
       total(p.gasto, totGasto, 'total gastos');
       total(p.costo, totCosto, 'costo total');
       total(p.margen, totMargen, 'total con margen');
@@ -800,14 +814,13 @@ class EditorLista {
     if (this.pieGastos) this.pieGastos.textContent = gastosCompletos ? fmt(totalGastos) : '…';
     this.dibujarResumen();
     this.dibujarComparacion();
-    this.marcarDesactualizado();
   }
 
   /** Ventana con el detalle del cálculo de un producto. */
   verDesglose(i) {
     const it = this.items[i];
     const r = this.resItems[i];
-    if (!r) { aviso('Primero pulsa "Calcular".', 'error'); return; }
+    if (!r) { aviso('Completa la cantidad y el precio del producto.', 'error'); return; }
     const moneda = r.moneda_precio;
     const base = this.lista.monedaBase;
     const linea = (rotulo, valor, fuerte) => h('tr', null, h('td', null, rotulo), h('td', { class: 'num' + (fuerte ? ' fuerte' : '') }, valor));
@@ -823,11 +836,11 @@ class EditorLista {
       titulo: it.codigo + ' — ' + it.nombre,
       ancho: true,
       contenido: h('div', null,
-        this.desactualizado ? h('div', { class: 'mensaje aviso' }, 'Hay cambios sin calcular: este detalle es del último cálculo.') : null,
         h('h3', null, '1. Cantidad y precio de compra'),
         h('table', { class: 'tabla-contenedor', style: { marginBottom: '14px' } }, h('tbody', null,
           linea('Cantidad', fmtCorto(r.cajas) + ' cajas × ' + fmt(r.unid_caja, 0) + ' unid./caja = ' + fmt(r.unidades, 0) + ' unidades'),
-          linea('Precio por unidad', fmt(r.precio_unit_moneda) + ' ' + moneda + (it.precio_por === 'CAJA' ? ' (precio por caja ÷ ' + fmt(r.unid_caja, 0) + ')' : '')),
+          linea('Precio por unidad', fmt(r.precio_unit_moneda) + ' ' + moneda),
+          linea('Subtotal de compra (sin otros costos)', fmt(r.unidades, 0) + ' × ' + fmt(r.precio_unit_moneda) + ' = ' + fmt(r.precio_unit_moneda * r.unidades) + ' ' + moneda),
           moneda !== base ? linea('Tipo de cambio', fmt(r.tasa_precio, 4) + ' Bs por 1 ' + moneda) : linea('Tipo de cambio', 'no se convierte (precio en ' + base + ')'),
           linea('Compra por unidad', fmt(r.compra_unit_bob) + ' Bs', true),
           linea('Valor de compra del producto', fmt(r.valor_compra_bob) + ' Bs'))),
@@ -863,7 +876,6 @@ class EditorLista {
       h('div', { class: 'tarjeta-titulo' }, h('h2', null, 'Resumen'),
         this.sucio ? h('span', { class: 'chico suave' }, 'Vista previa con los cambios sin guardar') : null),
       this.errorCalculo ? h('div', { class: 'mensaje error' }, h('strong', null, 'No se puede calcular todavía: '), this.errorCalculo) : null,
-      this.desactualizado ? h('div', { class: 'mensaje aviso' }, 'Hay cambios que todavía no se calcularon. Pulsa "Calcular" (o "Guardar") para actualizar los resultados.') : null,
       h('div', { class: 'indicadores' },
         ind('Productos', fmt(t.items, 0), fmt(t.cajas, 0) + ' cajas · ' + fmt(t.unidades, 0) + ' unidades'),
         ind('Compra (Bs)', fmt(t.compra_bob), tasa ? fmt(t.compra_bob / tasa) + ' ' + moneda : null),
@@ -900,7 +912,6 @@ class EditorLista {
 
   async guardar(silencioso) {
     this.recalcularLuego.cancelar();
-    this.secuencia++;
     const r = await api('listaGuardar', Object.assign({ id: this.lista.id }, this.pedido()));
     this.cargarDatos(r);
     this.dibujar();

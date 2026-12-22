@@ -4,18 +4,18 @@
  * Rutas (en la dirección después de #):
  *   #/listas · #/lista/IMP-2026-0001 · #/catalogo · #/usuarios · #/configuracion · #/tipo-cambio · #/perfil
  */
-import { api, guardarToken, leerToken } from './api.js?v=20261222c';
-import { h, agregar, vaciar, aviso, avisoError, confirmar, NOMBRES_ROL } from './ui.js?v=20261222c';
-import { NOMBRE_SISTEMA } from './config.js?v=20261222c';
-import { pantallaAcceso, pantallaCambiarClave } from './vistas/acceso.js?v=20261222c';
-import { cargarProductos, olvidarProductos } from './productos.js?v=20261222c';
-import { vistaListas } from './vistas/listas.js?v=20261222c';
-import { vistaLista } from './vistas/lista.js?v=20261222c';
-import { vistaCatalogo } from './vistas/catalogo.js?v=20261222c';
-import { vistaUsuarios } from './vistas/usuarios.js?v=20261222c';
-import { vistaConfiguracion } from './vistas/configuracion.js?v=20261222c';
-import { vistaTipoCambio } from './vistas/tipocambio.js?v=20261222c';
-import { vistaPerfil } from './vistas/perfil.js?v=20261222c';
+import { api, guardarToken, leerToken } from './api.js?v=20261222d';
+import { h, agregar, vaciar, aviso, avisoError, confirmar, NOMBRES_ROL } from './ui.js?v=20261222d';
+import { NOMBRE_SISTEMA } from './config.js?v=20261222d';
+import { pantallaAcceso, pantallaCambiarClave } from './vistas/acceso.js?v=20261222d';
+import { cargarProductos, olvidarProductos } from './productos.js?v=20261222d';
+import { vistaListas } from './vistas/listas.js?v=20261222d';
+import { vistaLista } from './vistas/lista.js?v=20261222d';
+import { vistaCatalogo } from './vistas/catalogo.js?v=20261222d';
+import { vistaUsuarios } from './vistas/usuarios.js?v=20261222d';
+import { vistaConfiguracion } from './vistas/configuracion.js?v=20261222d';
+import { vistaTipoCambio } from './vistas/tipocambio.js?v=20261222d';
+import { vistaPerfil } from './vistas/perfil.js?v=20261222d';
 
 /** Estado compartido por todas las vistas. */
 export const ctx = {
