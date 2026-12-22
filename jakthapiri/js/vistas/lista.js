@@ -5,13 +5,14 @@
  * se calcula al instante en el navegador con calculo.js, una copia generada automáticamente de
  * Calculo.gs (las mismas fórmulas). Al guardar, el servidor vuelve a calcular y guarda el resultado oficial.
  */
-import { calcularLista, compararMetodos } from '../calculo.js?v=20261222d';
-import { api } from '../api.js?v=20261222d';
-import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222d';
+import { descargarPdfLista } from '../pdf.js?v=20261222f';
+import { calcularLista, compararMetodos } from '../calculo.js?v=20261222f';
+import { api } from '../api.js?v=20261222f';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222f';
 import {
   h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
   aviso, avisoError, etiqueta, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
-} from '../ui.js?v=20261222d';
+} from '../ui.js?v=20261222f';
 
 const OTRO = '__otro';
 
@@ -52,9 +53,19 @@ class EditorLista {
     };
     this.tasas = {};
     Object.keys(l.tasas || {}).forEach(m => { this.tasas[m] = numEditable(l.tasas[m].usada); });
-    this.items = d.items.map(it => ({
+    this.items = d.items.map(it => {
+      // Una cantidad de cajas con decimales (guardada antes de existir "por unidades") se pasa a unidades.
+      const unid = Number(it.unid_caja) || 1;
+      let cantidadPor = it.cantidad_por || 'CAJA';
+      let cantidad = it.cantidad !== undefined && it.cantidad !== '' ? Number(it.cantidad) : Number(it.cajas);
+      if (cantidadPor === 'CAJA' && cantidad % 1 !== 0) {
+        cantidadPor = 'UNIDAD';
+        cantidad = Math.round(cantidad * unid);
+        this.corregidos = (this.corregidos || 0) + 1;
+      }
+      return {
       id_producto: it.id_producto, codigo: it.codigo, nombre: it.nombre, marca: it.marca, unidad: it.unidad,
-      cantidad_por: it.cantidad_por || 'CAJA', cantidad: numEditable(it.cantidad !== undefined && it.cantidad !== '' ? it.cantidad : it.cajas),
+      cantidad_por: cantidadPor, cantidad: numEditable(cantidad),
       moneda_precio: it.moneda_precio || l.moneda_compra, unid_caja: numEditable(it.unid_caja),
       peso_caja_kg: numEditable(it.peso_caja_kg), volumen_caja_m3: numEditable(it.volumen_caja_m3),
       // El precio siempre es por unidad: un precio guardado por caja se convierte.
@@ -62,7 +73,8 @@ class EditorLista {
       precio_por: 'UNIDAD',
       margen_tipo: it.margen_tipo || '', margen_valor: numEditable(it.margen_valor),
       precio_mercado_bob: numEditable(it.precio_mercado_bob)
-    }));
+      };
+    });
     this.gastos = d.gastos.map(g => ({
       id: g.id, id_nombre_gasto: g.id_nombre_gasto || '', nombre: g.nombre, guardarEnSistema: false,
       descripcion: g.descripcion || '', moneda: g.moneda, monto: numEditable(g.monto), tasa: numEditable(g.tasa),
@@ -171,6 +183,11 @@ class EditorLista {
     this.dibujarItems();
     this.dibujarGastos();
     this.actualizarResultados();
+    if (this.corregidos && this.editable) {
+      aviso(this.corregidos + ' producto(s) tenían cajas con decimales: se pasaron a unidades. Revisa la cantidad y guarda.', 'info', 9000);
+      this.corregidos = 0;
+      this.cambio(false);
+    }
   }
 
   barraSuperior() {
@@ -185,7 +202,7 @@ class EditorLista {
     }
     if (l.estado === 'CERRADA' && p.listasReabrir) botones.push(botonAccion('Reabrir', '', () => this.cambiarEstado('BORRADOR')));
     if (p.listasEditar) botones.push(botonAccion('Duplicar', '', () => this.duplicar()));
-    botones.push(h('button', { class: 'boton', type: 'button', onclick: () => window.print() }, 'Imprimir'));
+    botones.push(botonAccion('Descargar PDF', '', () => this.descargarPdf()));
     if (l.estado !== 'ANULADA' && p.listasEditar) botones.push(botonAccion('Anular', 'peligro', () => this.anular()));
 
     const barra = h('div', { class: 'barra-titulo barra-fija' },
@@ -344,7 +361,7 @@ class EditorLista {
         subtotal: h('td', { class: 'num col-res' }),
         compra: h('td', { class: 'num col-res' }), gasto: h('td', { class: 'num col-res' }),
         costo: h('td', { class: 'num col-res col-destacada' }), margen: h('td', { class: 'num col-res' }),
-        caja: h('td', { class: 'num col-res' }), error: h('span')
+        caja: h('td', { class: 'num col-res' }), mercado: h('div', { class: 'chico suave' }), error: h('span')
       };
       const unidCaja = parseNum(it.unid_caja);
       const pintarCantidad = () => {
@@ -404,7 +421,8 @@ class EditorLista {
         mostrarCaja ? h('td', null, enlazar(entradaNumero(it.volumen_caja_m3, { disabled: dis, style: { width: '80px' } }), 'volumen_caja_m3')) : null,
         h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } }, margenTipo, margenValor)),
         refs.compra, refs.gasto, refs.costo, refs.margen, refs.caja,
-        h('td', null, enlazar(entradaNumero(it.precio_mercado_bob, { disabled: dis, style: { width: '84px' }, placeholder: 'opcional' }), 'precio_mercado_bob')),
+        h('td', null, enlazar(entradaNumero(it.precio_mercado_bob, { disabled: dis, style: { width: '84px' }, placeholder: 'opcional',
+          title: 'Precio de venta por unidad en el mercado local, para comparar' }), 'precio_mercado_bob'), refs.mercado),
         h('td', { class: 'no-imprimir' }, h('div', { class: 'fila', style: { flexWrap: 'nowrap', gap: '4px' } },
           h('button', { class: 'boton chico', type: 'button', title: 'Ver cómo se calculó', onclick: () => this.verDesglose(i) }, 'Ver'),
           this.editable ? h('button', { class: 'boton chico peligro icono', type: 'button', title: 'Quitar de la lista', onclick: () => this.quitarItem(i) }, '✕') : null)));
@@ -414,14 +432,14 @@ class EditorLista {
 
     this.pieItems = {
       unidades: h('td', { class: 'num' }), subtotal: h('td', { class: 'num' }), gasto: h('td', { class: 'num' }),
-      costo: h('td', { class: 'num col-destacada' }), margen: h('td', { class: 'num' })
+      costo: h('td', { class: 'num' })
     };
     const p = this.pieItems;
     const pie = h('tfoot', null, h('tr', null,
       h('td', { colspan: 3 }, 'Totales del pedido'),
       p.unidades, h('td'), h('td'), p.subtotal,
       mostrarCaja ? h('td') : null, mostrarCaja ? h('td') : null, h('td'),
-      h('td'), p.gasto, p.costo, p.margen, h('td'), h('td'), h('td', { class: 'no-imprimir' })));
+      h('td'), p.gasto, h('td', { class: 'col-destacada' }), h('td'), p.costo, h('td'), h('td', { class: 'no-imprimir' })));
 
     const buscador = this.editable ? this.crearBuscador() : null;
     const toggleCaja = h('label', { class: 'check no-imprimir' },
@@ -444,7 +462,7 @@ class EditorLista {
           h('th', null, 'Margen'),
           h('th', { class: 'num col-res' }, 'Compra/u (Bs)'), h('th', { class: 'num col-res', title: 'Gastos de importación que carga cada unidad' }, 'Gastos/u (Bs)'),
           h('th', { class: 'num col-res col-destacada' }, 'Costo/u (Bs)'), h('th', { class: 'num col-res' }, 'Con margen/u (Bs)'),
-          h('th', { class: 'num col-res' }, 'Costo por caja (Bs)'),
+          h('th', { class: 'num col-res', title: 'Costo de toda la cantidad del producto: costo por unidad × unidades' }, 'Costo total (Bs)'),
           h('th', null, 'Mercado (Bs)'), h('th', { class: 'no-imprimir' }))),
         h('tbody', null, filas), pie))
         : h('div', { class: 'tabla-vacia' }, this.editable ? 'Busca un producto del catálogo para agregarlo a la lista.' : 'La lista no tiene productos.'),
@@ -785,7 +803,14 @@ class EditorLista {
       poner(refs.margen, fmt(r.costo_margen_bob),
         r.margen_tipo === 'MANUAL' && r.recargo_equivalente !== null ? chico('= ' + fmt(r.recargo_equivalente, 1) + ' %')
           : chico(etiquetaMargen(r)));
-      poner(refs.caja, fmt(r.costo_caja_bob), r.costo_margen_caja_bob !== null && r.costo_margen_caja_bob !== undefined ? chico('con margen ' + fmt(r.costo_margen_caja_bob)) : null);
+      poner(refs.caja, fmt(r.costo_total_bob),
+        chico(fmt(r.unidades, 0) + ' unid.' + (r.costo_margen_total_bob !== null && r.costo_margen_total_bob !== undefined ? ' · con margen ' + fmt(r.costo_margen_total_bob) : '')));
+      if (r.diferencia_mercado_bob === null || r.diferencia_mercado_bob === undefined) refs.mercado.textContent = '';
+      else {
+        const d = r.diferencia_mercado_bob;
+        refs.mercado.textContent = (d >= 0 ? 'queda ' + fmt(d) + ' Bs bajo el mercado' : 'supera al mercado por ' + fmt(-d) + ' Bs');
+        refs.mercado.style.color = d >= 0 ? 'var(--exito)' : 'var(--peligro)';
+      }
       const errores = r.errores || [];
       agregar(vaciar(refs.error), errores.length ? h('span', { class: 'icono-error', title: errores.join('\n') }, '⚠') : null);
       refs.fila.classList.toggle('con-error', errores.length > 0);
@@ -801,8 +826,7 @@ class EditorLista {
       agregar(vaciar(p.unidades), completo ? fmt(totUnid, 0) : '…', h('div', { class: 'chico suave' }, 'unidades'));
       total(p.subtotal, totCompra, 'total compra (Bs)');
       total(p.gasto, totGasto, 'total gastos');
-      total(p.costo, totCosto, 'costo total');
-      total(p.margen, totMargen, 'total con margen');
+      agregar(vaciar(p.costo), completo ? fmt(totCosto) : '…', h('div', { class: 'chico suave' }, 'costo total · con margen ' + (completo ? fmt(totMargen) : '…')));
     }
     let totalGastos = 0, gastosCompletos = true;
     (this.refsGastos || []).forEach((refs, i) => {
@@ -858,10 +882,11 @@ class EditorLista {
           linea('Compra por unidad', fmt(r.compra_unit_bob) + ' Bs'),
           linea('+ Gastos por unidad', fmt(r.gasto_unit_bob) + ' Bs' + (r.aumento_pct !== null ? ' (+' + fmt(r.aumento_pct, 1) + ' %)' : '')),
           linea('= Costo de adquisición por unidad', fmt(r.costo_unit_bob) + ' Bs', true),
-          linea('Costo por caja (' + fmt(r.unid_caja, 0) + ' unidades)', fmt(r.costo_caja_bob) + ' Bs', true),
+          linea('Costo total de la cantidad (' + fmt(r.unidades, 0) + ' unidades)', fmt(r.costo_total_bob) + ' Bs', true),
           linea('Margen', etiquetaMargen(r)),
           linea('Costo con margen por unidad', fmt(r.costo_margen_bob) + ' Bs', true),
-          linea('Costo con margen por caja', fmt(r.costo_margen_caja_bob) + ' Bs')))),
+          linea('Costo con margen de la cantidad', fmt(r.costo_margen_total_bob) + ' Bs'),
+          r.precio_mercado_bob !== null ? linea('Precio de mercado por unidad', fmt(r.precio_mercado_bob) + ' Bs (diferencia con el costo con margen: ' + fmt(r.diferencia_mercado_bob) + ' Bs)') : null))),
       acciones: [{ texto: 'Cerrar' }]
     });
   }
@@ -909,6 +934,25 @@ class EditorLista {
   }
 
   /* ---------- Acciones ---------- */
+
+  async descargarPdf() {
+    if (this.editable) this.recalcular();
+    const d = this.datosCalculo();
+    await descargarPdfLista({
+      sistema: this.ctx.catalogos.nombreSistema || 'Jakthapiri',
+      usuario: this.ctx.usuario.nombre,
+      lista: this.lista,
+      cab: Object.assign({}, this.cab, { margen_valor: d.cab.margen_valor }),
+      tasas: d.cab.tasas,
+      items: this.items,
+      resultados: this.resItems,
+      gastos: this.gastos.map((g, i) => Object.assign({}, g, { nombre: d.gastos[i].nombre, monto: d.gastos[i].monto })),
+      resGastos: this.resGastos,
+      totales: this.calculo && this.calculo.totales,
+      errores: this.calculo && this.calculo.errores
+    });
+    if (this.sucio) aviso('El PDF incluye los cambios que todavía no guardaste.');
+  }
 
   async guardar(silencioso) {
     this.recalcularLuego.cancelar();

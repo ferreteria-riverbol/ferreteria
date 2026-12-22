@@ -160,6 +160,9 @@ function calcularLista_(cab, items, gastos) {
     r.margen_propio = propio;
     r.costo_margen_bob = m.valor;
     r.costo_margen_caja_bob = m.valor === null ? null : m.valor * r.unid_caja;
+    // Costo de toda la cantidad comprada del ítem (las unidades ingresadas, o cajas × unid. por caja).
+    r.costo_total_bob = r.costo_unit_bob * r.unidades;
+    r.costo_margen_total_bob = m.valor === null ? null : m.valor * r.unidades;
     r.recargo_equivalente = m.recargo;
     if (m.error) r.errores.push(m.error);
     if (m.aviso) avisos.push(r.codigo + ': ' + m.aviso);
