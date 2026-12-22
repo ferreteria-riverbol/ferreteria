@@ -1,9 +1,9 @@
 /**
  * Jakthapiri — catálogo general de productos: búsqueda, alta, edición y carga masiva desde Excel o CSV.
  */
-import { api } from '../api.js?v=20261222b';
-import { cargarProductos } from '../productos.js?v=20261222b';
-import { h, agregar, vaciar, fmt, campo, selector, entrada, entradaNumero, modal, aviso, avisoError, etiqueta, botonAccion, conRetardo } from '../ui.js?v=20261222b';
+import { api } from '../api.js?v=20261222c';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222c';
+import { h, agregar, vaciar, fmt, campo, selector, entrada, entradaNumero, modal, aviso, avisoError, etiqueta, botonAccion, conRetardo } from '../ui.js?v=20261222c';
 
 const CAMPOS = [
   ['codigo', 'Código', 'texto'], ['nombre', 'Nombre', 'texto'], ['marca', 'Marca', 'texto'], ['categoria', 'Categoría', 'categoria'],
@@ -21,14 +21,16 @@ export async function vistaCatalogo(contenedor, params, ctx) {
   const cuerpo = h('div');
   const paginacion = h('div', { class: 'paginacion' });
 
-  const texto = entrada('', { placeholder: 'Buscar por código, nombre, marca, categoría o código de barras', style: { minWidth: '200px', flex: '1' } });
+  const texto = entrada('', { placeholder: 'Buscar: código, nombre, marca… (separa con coma: taladro, total)', style: { minWidth: '200px', flex: '1' } });
   const categoria = selector([{ valor: '', texto: 'Todas las categorías' }].concat(ctx.catalogos.categorias.map(c => ({ valor: c.nombre, texto: c.nombre }))), '');
   const inactivos = h('input', { type: 'checkbox' });
-  texto.addEventListener('input', conRetardo(() => { estado.texto = texto.value; estado.pagina = 1; cargar(); }, 350));
-  categoria.addEventListener('change', () => { estado.categoria = categoria.value; estado.pagina = 1; cargar(); });
-  inactivos.addEventListener('change', () => { estado.incluirInactivos = inactivos.checked; estado.pagina = 1; cargar(); });
+  const POR_PAGINA = 50;
+  // La búsqueda es instantánea: filtra el catálogo guardado en el navegador.
+  texto.addEventListener('input', () => { estado.texto = texto.value; estado.pagina = 1; dibujar(); });
+  categoria.addEventListener('change', () => { estado.categoria = categoria.value; estado.pagina = 1; dibujar(); });
+  inactivos.addEventListener('change', () => { estado.incluirInactivos = inactivos.checked; estado.pagina = 1; dibujar(); });
 
-  agregar(contenedor, 
+  agregar(contenedor,
     h('div', { class: 'barra-titulo' },
       h('h1', null, 'Catálogo de productos'),
       h('div', { class: 'espacio' }),
@@ -39,39 +41,56 @@ export async function vistaCatalogo(contenedor, params, ctx) {
         p.catalogoEditar ? h('label', { class: 'check' }, inactivos, 'Incluir desactivados') : null),
       cuerpo, paginacion));
 
+  /** Vuelve a pedir el catálogo al servidor y lo dibuja. */
   async function cargar() {
-    vaciar(cuerpo).appendChild(h('div', { class: 'tabla-vacia' }, 'Cargando…'));
-    const r = await api('productosListar', Object.assign({ porPagina: 50 }, estado));
+    if (!productosEnMemoria()) agregar(vaciar(cuerpo), h('div', { class: 'tabla-vacia' }, h('span', { class: 'girando' }), ' Cargando el catálogo…'));
+    else dibujar();
+    await cargarProductos(true);
+    dibujar();
+  }
+
+  function dibujar() {
+    const encontrados = buscarProductos(estado.texto, 0, { incluirInactivos: estado.incluirInactivos && p.catalogoEditar, categoria: estado.categoria });
+    if (!encontrados) return;
     vaciar(cuerpo);
     vaciar(paginacion);
-    if (!r.productos.length) {
-      cuerpo.appendChild(h('div', { class: 'tabla-vacia' }, estado.texto || estado.categoria ? 'No hay productos con esos filtros.' : 'El catálogo está vacío. Agrega productos uno a uno o impórtalos desde Excel.'));
+    if (!encontrados.length) {
+      cuerpo.appendChild(h('div', { class: 'tabla-vacia' }, estado.texto || estado.categoria
+        ? 'No hay productos que contengan "' + estado.texto + '"' + (estado.categoria ? ' en la categoría ' + estado.categoria : '') + '.'
+        : 'El catálogo está vacío. Agrega productos uno a uno o impórtalos desde Excel.'));
       return;
     }
+    const paginas = Math.max(Math.ceil(encontrados.length / POR_PAGINA), 1);
+    estado.pagina = Math.min(Math.max(estado.pagina, 1), paginas);
+    const pagina = encontrados.slice((estado.pagina - 1) * POR_PAGINA, estado.pagina * POR_PAGINA);
     cuerpo.appendChild(h('div', { class: 'tabla-contenedor' }, h('table', null,
       h('thead', null, h('tr', null, h('th', null, 'Código'), h('th', null, 'Nombre'), h('th', null, 'Marca'), h('th', null, 'Categoría'),
         h('th', null, 'Unidad'), h('th', { class: 'num' }, 'Unid./caja'), h('th', { class: 'num' }, 'Peso caja (kg)'), h('th', { class: 'num' }, 'Vol. caja (m³)'),
         h('th', null, 'Estado'), h('th'))),
-      h('tbody', null, r.productos.map(prod => h('tr', null,
+      h('tbody', null, pagina.map(prod => h('tr', null,
         h('td', { class: 'mono fuerte' }, prod.codigo), h('td', null, prod.nombre), h('td', null, prod.marca || '—'),
         h('td', null, prod.categoria || '—'), h('td', null, prod.unidad), h('td', { class: 'num' }, fmt(prod.unid_caja, 0)),
-        h('td', { class: 'num' }, prod.peso_caja_kg === '' ? '—' : fmt(prod.peso_caja_kg, 2)),
-        h('td', { class: 'num' }, prod.volumen_caja_m3 === '' ? '—' : fmt(prod.volumen_caja_m3, 4)),
-        h('td', null, etiqueta(prod.activo ? 'ACTIVO' : 'INACTIVO')),
+        h('td', { class: 'num' }, prod.peso_caja_kg === '' || prod.peso_caja_kg === undefined ? '—' : fmt(prod.peso_caja_kg, 2)),
+        h('td', { class: 'num' }, prod.volumen_caja_m3 === '' || prod.volumen_caja_m3 === undefined ? '—' : fmt(prod.volumen_caja_m3, 4)),
+        h('td', null, etiqueta(prod.activo !== false ? 'ACTIVO' : 'INACTIVO')),
         h('td', null, h('div', { class: 'fila', style: { flexWrap: 'nowrap' } },
-          h('button', { class: 'boton chico', type: 'button', onclick: () => formularioProducto(ctx, prod, cargar) }, p.catalogoEditar ? 'Editar' : 'Ver'),
-          p.catalogoEditar ? botonAccion(prod.activo ? 'Desactivar' : 'Activar', 'chico', async () => {
-            const res = await api('productoCambiarEstado', { id: prod.id, activo: !prod.activo });
+          botonAccion(p.catalogoEditar ? 'Editar' : 'Ver', 'chico', async () => {
+            const completo = await api('productoObtener', { id: prod.id });
+            formularioProducto(ctx, completo, cargar);
+          }),
+          p.catalogoEditar ? botonAccion(prod.activo !== false ? 'Desactivar' : 'Activar', 'chico', async () => {
+            const res = await api('productoCambiarEstado', { id: prod.id, activo: prod.activo === false });
             aviso(res.mensaje, 'exito');
-            cargarProductos(true).catch(() => {});
             await cargar();
           }) : null))))))));
-    agregar(paginacion, 
-      h('span', { class: 'chico suave' }, r.total + ' productos · página ' + r.pagina + ' de ' + r.paginas),
-      h('button', { class: 'boton chico', type: 'button', disabled: r.pagina <= 1, onclick: () => { estado.pagina--; cargar(); } }, '← Anterior'),
-      h('button', { class: 'boton chico', type: 'button', disabled: r.pagina >= r.paginas, onclick: () => { estado.pagina++; cargar(); } }, 'Siguiente →'));
+    agregar(paginacion,
+      h('span', { class: 'chico suave' }, encontrados.length + ' productos · página ' + estado.pagina + ' de ' + paginas),
+      h('button', { class: 'boton chico', type: 'button', disabled: estado.pagina <= 1, onclick: () => { estado.pagina--; dibujar(); } }, '← Anterior'),
+      h('button', { class: 'boton chico', type: 'button', disabled: estado.pagina >= paginas, onclick: () => { estado.pagina++; dibujar(); } }, 'Siguiente →'));
   }
 
+  const dejar = alActualizarProductos(() => { if (!cuerpo.isConnected) { dejar(); return; } dibujar(); });
+  if (productosEnMemoria()) { dibujar(); cargarProductos().catch(() => {}); return; }
   await cargar();
 }
 
@@ -115,7 +134,6 @@ function formularioProducto(ctx, prod, alGuardar) {
           aviso((prod ? 'Producto guardado: ' : 'Producto creado: ') + r.codigo, 'exito');
           if (r.avisos && r.avisos.length) aviso(r.avisos.join(' '));
           await ctx.recargarCatalogos();
-          cargarProductos(true).catch(() => {});
           await alGuardar();
           return true;
         }
@@ -183,7 +201,6 @@ function importar(ctx, alTerminar) {
       pintar(r);
       aviso('Importación terminada: ' + r.conteo.nuevas + ' nuevas, ' + r.conteo.actualizaciones + ' actualizadas.', 'exito');
       await ctx.recargarCatalogos();
-          cargarProductos(true).catch(() => {});
       await alTerminar();
     } catch (err) {
       avisoError(err);

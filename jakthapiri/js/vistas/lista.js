@@ -4,12 +4,12 @@
  * Los cambios se guardan en el navegador hasta pulsar "Guardar". Mientras tanto, cada cambio
  * pide al servidor un cálculo de vista previa (listaCalcular): las fórmulas viven solo en el servidor.
  */
-import { api } from '../api.js?v=20261222b';
-import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222b';
+import { api } from '../api.js?v=20261222c';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222c';
 import {
   h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
   aviso, avisoError, etiqueta, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
-} from '../ui.js?v=20261222b';
+} from '../ui.js?v=20261222c';
 
 const OTRO = '__otro';
 
@@ -447,7 +447,7 @@ class EditorLista {
     let botones = [];
     const ponerMarcador = () => {
       const lista = productosEnMemoria();
-      input.placeholder = lista ? 'Agregar producto: busca entre ' + lista.length + ' productos (código, nombre o marca)…' : 'Cargando catálogo…';
+      input.placeholder = lista ? 'Agregar producto: busca entre ' + lista.length + ' productos (código, nombre, marca; separa con coma)…' : 'Cargando catálogo…';
     };
     ponerMarcador();
     const cerrar = () => { resultados.classList.add('oculto'); enfocado = -1; };

@@ -6,7 +6,7 @@
  * - Se actualiza solo en segundo plano (si tiene más de 3 minutos) y cada vez que se crea,
  *   edita o importa un producto.
  */
-import { api } from './api.js?v=20261222b';
+import { api } from './api.js?v=20261222c';
 
 const CLAVE = 'jk_productos_v1';
 const MINUTOS_VIGENCIA = 3;
@@ -41,7 +41,7 @@ export function cargarProductos(forzar) {
     try {
       let pagina = 1, todos = [], r;
       do {
-        r = await api('productosListar', { pagina, porPagina: 500 }, { silencioso: true });
+        r = await api('productosListar', { pagina, porPagina: 500, incluirInactivos: true }, { silencioso: true });
         todos = todos.concat(r.productos);
         pagina++;
       } while (pagina <= r.paginas);
@@ -65,27 +65,34 @@ export function olvidarProductos() {
 }
 
 /**
- * Busca en la lista en memoria. Todas las palabras deben aparecer (sin importar acentos,
- * mayúsculas, guiones ni espacios en los códigos). Primero los que empiezan con lo escrito.
+ * Busca en la lista en memoria. Las palabras se separan con espacios o comas ("taladro, total")
+ * y todas deben aparecer en el código, nombre, marca, categoría, usos o códigos de barras,
+ * sin importar acentos ni mayúsculas. Un código se encuentra también sin guiones ("km1351").
+ * Primero salen los que empiezan con lo escrito. maximo = 0 devuelve todos.
+ * opciones.incluirInactivos: incluye productos desactivados.
  */
-export function buscarProductos(texto, maximo = 20) {
+export function buscarProductos(texto, maximo = 20, opciones = {}) {
   const lista = productosEnMemoria();
   if (!lista) return null;
-  const palabras = normalizar(texto).split(' ').filter(Boolean);
-  if (!palabras.length) return [];
+  const palabras = normalizar(texto).split(/[\s,;]+/).filter(Boolean);
   const compacto = compactar(texto);
   const encontrados = [];
   for (const p of lista) {
-    const coincide = palabras.every(w => p._texto.indexOf(w) !== -1) || (compacto.length >= 3 && p._compacto.indexOf(compacto) !== -1);
+    if (p.activo === false && !opciones.incluirInactivos) continue;
+    if (opciones.categoria && normalizar(p.categoria) !== normalizar(opciones.categoria)) continue;
+    if (!palabras.length) { encontrados.push({ p, puntos: 3 }); continue; }
+    const coincide = palabras.every(w => p._texto.indexOf(w) !== -1 || p._compacto.indexOf(compactar(w)) !== -1) ||
+      (!/[,;]/.test(texto) && compacto.length >= 3 && p._compacto.indexOf(compacto) !== -1);
     if (!coincide) continue;
     let puntos = 3;
-    if (p._codigo.startsWith(compacto)) puntos = 0;
-    else if (p._codigo.indexOf(compacto) !== -1) puntos = 1;
+    const primera = compactar(palabras[0]);
+    if (p._codigo.startsWith(primera)) puntos = 0;
+    else if (p._codigo.indexOf(primera) !== -1) puntos = 1;
     else if (normalizar(p.nombre).startsWith(palabras[0])) puntos = 2;
     encontrados.push({ p, puntos });
   }
   encontrados.sort((a, b) => a.puntos - b.puntos || String(a.p.nombre).localeCompare(String(b.p.nombre)));
-  return encontrados.slice(0, maximo).map(x => x.p);
+  return (maximo ? encontrados.slice(0, maximo) : encontrados).map(x => x.p);
 }
 
 /* ---------- Internos ---------- */
@@ -112,7 +119,7 @@ function leerDelNavegador() {
 function guardarEnNavegador(lista) {
   try {
     // Solo los campos que usa la búsqueda y la lista, para ocupar poco espacio.
-    const livianos = lista.filter(p => p.activo !== false).map(p => ({
+    const livianos = lista.map(p => ({
       id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria, usos: p.usos,
       unidad: p.unidad, unid_caja: p.unid_caja, peso_caja_kg: p.peso_caja_kg, volumen_caja_m3: p.volumen_caja_m3,
       barras_unidad: p.barras_unidad, barras_paquete: p.barras_paquete, barras_caja: p.barras_caja, activo: p.activo
