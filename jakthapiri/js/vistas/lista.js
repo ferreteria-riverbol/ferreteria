@@ -4,11 +4,12 @@
  * Los cambios se guardan en el navegador hasta pulsar "Guardar". Mientras tanto, cada cambio
  * pide al servidor un cálculo de vista previa (listaCalcular): las fórmulas viven solo en el servidor.
  */
-import { api } from '../api.js';
+import { api } from '../api.js?v=20261222b';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222b';
 import {
   h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
   aviso, avisoError, etiqueta, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
-} from '../ui.js';
+} from '../ui.js?v=20261222b';
 
 const OTRO = '__otro';
 
@@ -26,23 +27,7 @@ class EditorLista {
     this.recalcularLuego = conRetardo(() => this.recalcular(), 700);
     this.cargarDatos(datos);
     ctx.hayCambios = () => this.sucio;
-    this.productos = null;
-    if (this.editable) this.cargarProductos();
-  }
-
-  /** Carga el catálogo completo una vez, para que la búsqueda sea instantánea. */
-  async cargarProductos() {
-    try {
-      let pagina = 1, todos = [], r;
-      do {
-        r = await api('productosListar', { pagina, porPagina: 500 }, { silencioso: true });
-        todos = todos.concat(r.productos);
-        pagina++;
-      } while (pagina <= r.paginas);
-      this.productos = todos.map(p => Object.assign(p, {
-        _texto: normalizar([p.codigo, p.nombre, p.marca, p.categoria, p.barras_unidad, p.barras_paquete, p.barras_caja].join(' '))
-      }));
-    } catch (err) { this.productos = null; }
+    if (this.editable) cargarProductos().catch(() => {});
   }
 
   /* ---------- Estado ---------- */
@@ -456,10 +441,15 @@ class EditorLista {
   }
 
   crearBuscador() {
-    const input = entrada('', { placeholder: 'Agregar producto: escribe código, nombre o marca…', autocomplete: 'off' });
+    const input = entrada('', { autocomplete: 'off', placeholder: 'Agregar producto: escribe código, nombre o marca…' });
     const resultados = h('div', { class: 'resultados oculto' });
     let enfocado = -1;
     let botones = [];
+    const ponerMarcador = () => {
+      const lista = productosEnMemoria();
+      input.placeholder = lista ? 'Agregar producto: busca entre ' + lista.length + ' productos (código, nombre o marca)…' : 'Cargando catálogo…';
+    };
+    ponerMarcador();
     const cerrar = () => { resultados.classList.add('oculto'); enfocado = -1; };
     const mostrar = lista => {
       const yaEstan = {};
@@ -470,27 +460,30 @@ class EditorLista {
         onclick: () => { this.agregarItem(p); input.value = ''; cerrar(); }
       }, h('span', { class: 'mono fuerte' }, p.codigo), ' — ', p.nombre,
         h('span', { class: 'chico suave' }, ' · ' + [p.marca, p.unid_caja + ' unid./caja'].filter(Boolean).join(' · ') + (yaEstan[p.id] ? ' · ya está en la lista' : ''))));
-      agregar(vaciar(resultados), botones.length ? botones : h('div', { class: 'tabla-vacia' }, 'Sin resultados. Puedes crear el producto con "+ Producto nuevo".'));
+      agregar(vaciar(resultados), botones.length ? botones
+        : h('div', { class: 'tabla-vacia' }, 'Sin resultados para "' + input.value.trim() + '". Puedes crearlo con "+ Producto nuevo".'));
       resultados.classList.remove('oculto');
       enfocado = -1;
     };
-    const buscarEnServidor = conRetardo(async texto => {
-      try {
-        const r = await api('productosListar', { texto, porPagina: 12 }, { silencioso: true });
-        if (input.value.trim() === texto) mostrar(r.productos);
-      } catch (err) { avisoError(err); }
-    }, 300);
-    input.addEventListener('input', () => {
+    const buscar = () => {
       const texto = input.value.trim();
       if (!texto) { cerrar(); return; }
-      if (this.productos) {
-        // Búsqueda instantánea en el catálogo ya cargado.
-        const palabras = normalizar(texto).split(' ').filter(Boolean);
-        mostrar(this.productos.filter(p => palabras.every(w => p._texto.indexOf(w) !== -1)).slice(0, 12));
-      } else if (texto.length >= 2) {
-        buscarEnServidor(texto);
-      }
+      const lista = buscarProductos(texto, 20);
+      if (lista) { mostrar(lista); return; }
+      // Primera vez en este navegador: se espera a que llegue el catálogo.
+      agregar(vaciar(resultados), h('div', { class: 'tabla-vacia' }, h('span', { class: 'girando' }), ' Cargando el catálogo…'));
+      resultados.classList.remove('oculto');
+      cargarProductos().then(() => { ponerMarcador(); if (input.value.trim() && document.activeElement === input) buscar(); })
+        .catch(err => avisoError(err));
+    };
+    // Si el catálogo se actualiza mientras se escribe, se repite la búsqueda.
+    const dejar = alActualizarProductos(() => {
+      if (!input.isConnected) { dejar(); return; }
+      ponerMarcador();
+      if (input.value.trim() && document.activeElement === input) buscar();
     });
+    input.addEventListener('input', buscar);
+    input.addEventListener('focus', () => { cargarProductos().catch(() => {}); if (input.value.trim()) buscar(); });
     input.addEventListener('keydown', e => {
       const disponibles = botones.filter(b => !b.disabled);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -498,10 +491,11 @@ class EditorLista {
         if (!disponibles.length) return;
         enfocado = (enfocado + (e.key === 'ArrowDown' ? 1 : -1) + disponibles.length) % disponibles.length;
         disponibles.forEach((b, i) => b.classList.toggle('enfocado', i === enfocado));
+        disponibles[enfocado].scrollIntoView({ block: 'nearest' });
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (disponibles[enfocado]) disponibles[enfocado].click();
-        else if (disponibles.length === 1) disponibles[0].click();
+        else if (disponibles.length >= 1 && !resultados.classList.contains('oculto')) disponibles[0].click();
       } else if (e.key === 'Escape') cerrar();
     });
     input.addEventListener('blur', () => setTimeout(cerrar, 150));
@@ -523,8 +517,6 @@ class EditorLista {
       if (campos[0]) campos[0].select();
       ultima.fila.scrollIntoView({ block: 'nearest' });
     }
-    const buscador = this.zonaItems.querySelector('.buscador input');
-    if (buscador && this.productos) setTimeout(() => { if (ultima) { const c = ultima.fila.querySelector('input'); if (c) c.focus(); } }, 0);
   }
 
   async quitarItem(i) {
@@ -570,6 +562,7 @@ class EditorLista {
             if (p.avisos && p.avisos.length) aviso(p.avisos.join(' '));
             this.agregarItem(p);
             this.ctx.recargarCatalogos().catch(() => {});
+            cargarProductos(true).catch(() => {});
             return true;
           }
         }
@@ -972,11 +965,6 @@ class EditorLista {
       ]
     });
   }
-}
-
-/** Texto sin acentos y en minúsculas, para buscar. */
-function normalizar(texto) {
-  return String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 /** 2.5 → "2,5" · 2 → "2" */

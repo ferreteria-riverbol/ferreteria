@@ -1,8 +1,9 @@
 /**
  * Jakthapiri — catálogo general de productos: búsqueda, alta, edición y carga masiva desde Excel o CSV.
  */
-import { api } from '../api.js';
-import { h, agregar, vaciar, fmt, campo, selector, entrada, entradaNumero, modal, aviso, avisoError, etiqueta, botonAccion, conRetardo } from '../ui.js';
+import { api } from '../api.js?v=20261222b';
+import { cargarProductos } from '../productos.js?v=20261222b';
+import { h, agregar, vaciar, fmt, campo, selector, entrada, entradaNumero, modal, aviso, avisoError, etiqueta, botonAccion, conRetardo } from '../ui.js?v=20261222b';
 
 const CAMPOS = [
   ['codigo', 'Código', 'texto'], ['nombre', 'Nombre', 'texto'], ['marca', 'Marca', 'texto'], ['categoria', 'Categoría', 'categoria'],
@@ -62,6 +63,7 @@ export async function vistaCatalogo(contenedor, params, ctx) {
           p.catalogoEditar ? botonAccion(prod.activo ? 'Desactivar' : 'Activar', 'chico', async () => {
             const res = await api('productoCambiarEstado', { id: prod.id, activo: !prod.activo });
             aviso(res.mensaje, 'exito');
+            cargarProductos(true).catch(() => {});
             await cargar();
           }) : null))))))));
     agregar(paginacion, 
@@ -113,6 +115,7 @@ function formularioProducto(ctx, prod, alGuardar) {
           aviso((prod ? 'Producto guardado: ' : 'Producto creado: ') + r.codigo, 'exito');
           if (r.avisos && r.avisos.length) aviso(r.avisos.join(' '));
           await ctx.recargarCatalogos();
+          cargarProductos(true).catch(() => {});
           await alGuardar();
           return true;
         }
@@ -180,6 +183,7 @@ function importar(ctx, alTerminar) {
       pintar(r);
       aviso('Importación terminada: ' + r.conteo.nuevas + ' nuevas, ' + r.conteo.actualizaciones + ' actualizadas.', 'exito');
       await ctx.recargarCatalogos();
+          cargarProductos(true).catch(() => {});
       await alTerminar();
     } catch (err) {
       avisoError(err);

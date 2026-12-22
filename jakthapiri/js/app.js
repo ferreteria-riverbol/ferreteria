@@ -4,17 +4,18 @@
  * Rutas (en la dirección después de #):
  *   #/listas · #/lista/IMP-2026-0001 · #/catalogo · #/usuarios · #/configuracion · #/tipo-cambio · #/perfil
  */
-import { api, guardarToken, leerToken } from './api.js';
-import { h, agregar, vaciar, aviso, avisoError, confirmar, NOMBRES_ROL } from './ui.js';
-import { NOMBRE_SISTEMA } from './config.js';
-import { pantallaAcceso, pantallaCambiarClave } from './vistas/acceso.js';
-import { vistaListas } from './vistas/listas.js';
-import { vistaLista } from './vistas/lista.js';
-import { vistaCatalogo } from './vistas/catalogo.js';
-import { vistaUsuarios } from './vistas/usuarios.js';
-import { vistaConfiguracion } from './vistas/configuracion.js';
-import { vistaTipoCambio } from './vistas/tipocambio.js';
-import { vistaPerfil } from './vistas/perfil.js';
+import { api, guardarToken, leerToken } from './api.js?v=20261222b';
+import { h, agregar, vaciar, aviso, avisoError, confirmar, NOMBRES_ROL } from './ui.js?v=20261222b';
+import { NOMBRE_SISTEMA } from './config.js?v=20261222b';
+import { pantallaAcceso, pantallaCambiarClave } from './vistas/acceso.js?v=20261222b';
+import { cargarProductos, olvidarProductos } from './productos.js?v=20261222b';
+import { vistaListas } from './vistas/listas.js?v=20261222b';
+import { vistaLista } from './vistas/lista.js?v=20261222b';
+import { vistaCatalogo } from './vistas/catalogo.js?v=20261222b';
+import { vistaUsuarios } from './vistas/usuarios.js?v=20261222b';
+import { vistaConfiguracion } from './vistas/configuracion.js?v=20261222b';
+import { vistaTipoCambio } from './vistas/tipocambio.js?v=20261222b';
+import { vistaPerfil } from './vistas/perfil.js?v=20261222b';
 
 /** Estado compartido por todas las vistas. */
 export const ctx = {
@@ -78,6 +79,7 @@ export async function entrar(sesion) {
     return;
   }
   document.title = ctx.catalogos.nombreSistema || NOMBRE_SISTEMA;
+  cargarProductos().catch(() => {}); // en segundo plano, para que el buscador sea instantáneo
   dibujarMarco();
   rutaActual = '';
   window.removeEventListener('hashchange', alCambiarRuta);
@@ -109,6 +111,7 @@ function mostrarCambioObligatorio() {
 
 function cerrarSesionLocal() {
   guardarToken(null);
+  olvidarProductos();
   rutaActual = '';
   ctx.usuario = null;
   ctx.hayCambios = null;
