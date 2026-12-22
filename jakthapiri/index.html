@@ -90,7 +90,28 @@
     tipoCambioActual: {},
     tipoCambioActualizar: {},
     tipoCambioRegistrarManual: { moneda: 'PEN', tasa: '3,40', fecha: '' },
-    tipoCambioHistorial: { moneda: 'USD', dias: 30 }
+    tipoCambioHistorial: { moneda: 'USD', dias: 30 },
+    listasListar: { estado: '', texto: '' },
+    listaCrear: { nombre: 'Pedido China enero', proveedor: 'Proveedor X', pais_origen: 'China', moneda_compra: 'USD', metodo_reparto: 'CAJA', margen_tipo: 'RECARGO', margen_valor: 30 },
+    listaObtener: { id: 'IMP-2026-0001' },
+    listaGuardar: {
+      id: 'IMP-2026-0001',
+      items: [
+        { id_producto: 'PRD-...', cajas: 10, precio: 2, precio_por: 'UNIDAD' },
+        { id_producto: 'PRD-...', cajas: 4, precio: 30, precio_por: 'UNIDAD', margen_tipo: 'MARGEN', margen_valor: 25 }
+      ],
+      gastos: [
+        { id_nombre_gasto: 'GTO-...', moneda: 'USD', monto: 1200, estado: 'ESTIMADO' },
+        { nombre: 'Agencia despachante', moneda: 'BOB', monto: 3500, aplica_a: 'TODOS', metodo_reparto: '' },
+        { nombre: 'Certificación', moneda: 'BOB', monto: 800, aplica_a: ['CODIGO-1'], guardarEnSistema: false }
+      ]
+    },
+    'listaGuardar (tasa manual)': { id: 'IMP-2026-0001', tasas: { USD: 11.9 } },
+    'listaGuardar (cabecera)': { id: 'IMP-2026-0001', cabecera: { metodo_reparto: 'VALOR', margen_valor: 25 } },
+    listaCalcular: { id: 'IMP-2026-0001', cabecera: { metodo_reparto: 'VALOR' } },
+    listaActualizarTasas: { id: 'IMP-2026-0001' },
+    listaCambiarEstado: { id: 'IMP-2026-0001', estado: 'CERRADA' },
+    listaDuplicar: { id: 'IMP-2026-0001', nombre: '' }
   };
   Object.keys(EJEMPLOS).forEach(k => {
     const o = document.createElement('option');
