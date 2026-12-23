@@ -2,7 +2,7 @@
  * Jakthapiri — PDF de una lista de importación (tamaño carta, horizontal), con jsPDF y jsPDF-AutoTable.
  * Las bibliotecas se cargan solo la primera vez que se pide un PDF.
  */
-import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222i';
+import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222j';
 
 const URL_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
 const URL_AUTOTABLE = 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js';
@@ -45,8 +45,14 @@ function textoMargen(tipo, valor) {
  * datos: { sistema, usuario, lista, cab, tasas: {MON: usada}, items: [{codigo, nombre, marca, cantidad_por, cantidad, moneda_precio, margen_tipo, margen_valor}],
  *          resultados: [...calculo.items], gastos: [{nombre, descripcion, moneda, monto, tasa, aplica_a, metodo_reparto, estado}],
  *          resGastos: [...calculo.gastos], totales, errores }
+ * seleccion: { columnas: { precio, subtotal, compra, gastos, costo, sugerido, costoTotal, sugeridoTotal, mercado },
+ *              secciones: { resumen, gastos, notas } } (ver exportar.js). Sin selección se incluye todo.
  */
-export async function descargarPdfLista(d) {
+export async function descargarPdfLista(d, seleccion) {
+  const todo = { columnas: { precio: true, subtotal: true, compra: true, gastos: true, costo: true, sugerido: true, costoTotal: true, sugeridoTotal: true, mercado: false },
+    secciones: { resumen: true, gastos: true, notas: true } };
+  const col = (seleccion || todo).columnas;
+  const sec = (seleccion || todo).secciones;
   const JsPDF = await cargarBibliotecas();
   const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' });
   const ancho = doc.internal.pageSize.getWidth();
@@ -92,41 +98,46 @@ export async function descargarPdfLista(d) {
   const tasaCompra = tot.tasa_compra;
   const enMoneda = v => (tasaCompra && d.cab.moneda_compra !== base ? ' (' + fmt(v / tasaCompra) + ' ' + d.cab.moneda_compra + ')' : '');
   const totalMargen = d.resultados.reduce((a, r) => a + (r && r.costo_margen_bob ? r.costo_margen_bob * r.unidades : 0), 0);
-  doc.autoTable({
-    startY: doc.lastAutoTable.finalY + 3, margin: { left: margen, right: margen }, theme: 'grid',
-    head: [['Productos', 'Total compra', 'Gastos de importación', 'Costo total sin margen (compra + gastos)', 'Factor de importación', 'Precio sugerido total']],
-    body: [[
-      fmt(tot.items, 0) + ' ítems · ' + fmt(tot.unidades, 0) + ' unidades · ' + String(Math.round((tot.cajas || 0) * 100) / 100).replace('.', ',') + ' cajas',
-      fmt(tot.compra_bob) + ' Bs' + enMoneda(tot.compra_bob),
-      fmt(tot.gastos_bob) + ' Bs' + enMoneda(tot.gastos_bob),
-      fmt(tot.costo_bob) + ' Bs' + enMoneda(tot.costo_bob),
-      tot.factor_importacion ? fmt(tot.factor_importacion, 3) : '-',
-      fmt(totalMargen) + ' Bs'
-    ].map(t)],
-    headStyles: { fillColor: COLOR, fontSize: 8, halign: 'center' },
-    styles: { fontSize: 9, halign: 'center', fontStyle: 'bold' }
-  });
+  if (sec.resumen) {
+    const resumen = [['Productos', fmt(tot.items, 0) + ' ítems · ' + fmt(tot.unidades, 0) + ' unidades · ' + String(Math.round((tot.cajas || 0) * 100) / 100).replace('.', ',') + ' cajas']];
+    if (col.subtotal || col.compra) resumen.push(['Total compra', fmt(tot.compra_bob) + ' Bs' + enMoneda(tot.compra_bob)]);
+    if (col.gastos || col.costo || col.costoTotal) resumen.push(['Gastos de importación', fmt(tot.gastos_bob) + ' Bs' + enMoneda(tot.gastos_bob)]);
+    if (col.costo || col.costoTotal) {
+      resumen.push(['Costo total sin margen (compra + gastos)', fmt(tot.costo_bob) + ' Bs' + enMoneda(tot.costo_bob)]);
+      resumen.push(['Factor de importación', tot.factor_importacion ? fmt(tot.factor_importacion, 3) : '-']);
+    }
+    if (col.sugerido || col.sugeridoTotal) resumen.push(['Precio sugerido total', fmt(totalMargen) + ' Bs']);
+    doc.autoTable({
+      startY: doc.lastAutoTable.finalY + 3, margin: { left: margen, right: margen }, theme: 'grid',
+      head: [resumen.map(x => t(x[0]))],
+      body: [resumen.map(x => t(x[1]))],
+      headStyles: { fillColor: COLOR, fontSize: 8, halign: 'center' },
+      styles: { fontSize: 9, halign: 'center', fontStyle: 'bold' }
+    });
+  }
 
   // ---------- Gastos ----------
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.setTextColor(...COLOR);
-  doc.text('Gastos y costos de importación', margen, doc.lastAutoTable.finalY + 8);
-  const codigosTexto = g => (g.aplica_a === 'TODOS' || !g.aplica_a || !g.aplica_a.length ? 'Todos' : [].concat(g.aplica_a).join(', '));
-  doc.autoTable({
-    startY: doc.lastAutoTable.finalY + 10, margin: { left: margen, right: margen }, theme: 'striped',
-    head: [['Gasto', 'Descripción', 'Moneda', 'Monto', 'Tipo de cambio', 'Monto (Bs)', 'Aplica a', 'Reparto', 'Estado']],
-    body: d.gastos.map((g, i) => {
-      const r = d.resGastos[i] || {};
-      return [g.nombre, g.descripcion || '', g.moneda, fmt(g.monto), g.moneda === base ? '1' : fmt(r.tasa, 4), fmt(r.monto_bob),
-        codigosTexto(g), NOMBRES_METODO[r.metodo_reparto] || '', g.estado === 'PAGADO' ? 'Pagado' : 'Estimado'].map(t);
-    }),
-    foot: [['Total de gastos', '', '', '', '', fmt(tot.gastos_bob), '', '', ''].map(t)],
-    headStyles: { fillColor: COLOR, fontSize: 8 }, footStyles: { fillColor: [232, 238, 240], textColor: [30, 39, 51], fontSize: 8.5 },
-    styles: { fontSize: 8, cellPadding: 1.4 },
-    columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } },
-    didParseCell: c => { if (c.section === 'foot' && c.column.index === 5) c.cell.styles.halign = 'right'; }
-  });
+  if (sec.gastos) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(...COLOR);
+    doc.text('Gastos y costos de importación', margen, doc.lastAutoTable.finalY + 8);
+    const codigosTexto = g => (g.aplica_a === 'TODOS' || !g.aplica_a || !g.aplica_a.length ? 'Todos' : [].concat(g.aplica_a).join(', '));
+    doc.autoTable({
+      startY: doc.lastAutoTable.finalY + 10, margin: { left: margen, right: margen }, theme: 'striped',
+      head: [['Gasto', 'Descripción', 'Moneda', 'Monto', 'Tipo de cambio', 'Monto (Bs)', 'Aplica a', 'Reparto', 'Estado']],
+      body: d.gastos.map((g, i) => {
+        const r = d.resGastos[i] || {};
+        return [g.nombre, g.descripcion || '', g.moneda, fmt(g.monto), g.moneda === base ? '1' : fmt(r.tasa, 4), fmt(r.monto_bob),
+          codigosTexto(g), NOMBRES_METODO[r.metodo_reparto] || '', g.estado === 'PAGADO' ? 'Pagado' : 'Estimado'].map(t);
+      }),
+      foot: [['Total de gastos', '', '', '', '', fmt(tot.gastos_bob), '', '', ''].map(t)],
+      headStyles: { fillColor: COLOR, fontSize: 8 }, footStyles: { fillColor: [232, 238, 240], textColor: [30, 39, 51], fontSize: 8.5 },
+      styles: { fontSize: 8, cellPadding: 1.4 },
+      columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } },
+      didParseCell: c => { if (c.section === 'foot' && c.column.index === 5) c.cell.styles.halign = 'right'; }
+    });
+  }
 
   // ---------- Productos ----------
   doc.setFont('helvetica', 'bold');
@@ -135,39 +146,45 @@ export async function descargarPdfLista(d) {
   let y = doc.lastAutoTable.finalY + 8;
   if (y > doc.internal.pageSize.getHeight() - 30) { doc.addPage(); y = 16; }
   doc.text('Productos: costo de adquisición', margen, y);
-  let totSubtotal = 0, totGastos = 0, totCosto = 0, totSugerido = 0;
+  // Columnas elegidas: [id, título, valor de la celda, total del pie, estilo]
+  const defs = [
+    ['precio', 'Precio/u', r => fmt(r.precio_unit_moneda) + ' ' + r.moneda_precio, null],
+    ['subtotal', 'Subtotal compra', r => fmt(r.precio_unit_moneda * r.unidades) + ' ' + r.moneda_precio + (r.moneda_precio !== base ? '\n' + fmt(r.valor_compra_bob) + ' Bs' : ''), r => r.valor_compra_bob, ' Bs'],
+    ['compra', 'Compra/u (Bs)', r => fmt(r.compra_unit_bob), null],
+    ['gastos', 'Gastos/u (Bs)', r => fmt(r.gasto_unit_bob) + (r.aumento_pct !== null && r.aumento_pct !== undefined ? '\n+' + fmt(r.aumento_pct, 1) + ' %' : ''), r => r.gasto_asignado_bob],
+    ['costo', 'Costo/u (Bs)', r => fmt(r.costo_unit_bob), null],
+    ['sugerido', 'Precio sugerido/u (Bs)', r => fmt(r.costo_margen_bob), null],
+    ['costoTotal', 'Costo total sin margen (Bs)', r => fmt(r.costo_total_bob), r => r.costo_total_bob],
+    ['sugeridoTotal', 'Precio sugerido total (Bs)', r => fmt(r.costo_margen_total_bob), r => r.costo_margen_total_bob || 0],
+    ['mercado', 'Mercado (Bs)', r => (r.precio_mercado_bob === null || r.precio_mercado_bob === undefined ? '-' : fmt(r.precio_mercado_bob)), null]
+  ].filter(c => col[c[0]]);
+  const sumas = defs.map(() => 0);
   const filas = d.items.map((it, i) => {
     const r = d.resultados[i];
-    if (!r) return [String(i + 1), it.codigo, it.nombre, '', '', '', '', '', '', '', '', ''].map(t);
+    const fijas = [String(i + 1), it.codigo, it.nombre + (it.marca ? '\n' + it.marca : '')];
+    if (!r) return fijas.concat([''], defs.map(() => '')).map(t);
     const cajas = String(Math.round(r.cajas * 100) / 100).replace('.', ',');
     const cantidad = it.cantidad_por === 'UNIDAD'
       ? fmt(r.unidades, 0) + ' u. (' + cajas + ' cajas)'
       : cajas + ' caja' + (r.cajas === 1 ? '' : 's') + ' x ' + fmt(r.unid_caja, 0) + ' = ' + fmt(r.unidades, 0) + ' u.';
-    totSubtotal += r.valor_compra_bob;
-    totGastos += r.gasto_asignado_bob;
-    totCosto += r.costo_total_bob;
-    totSugerido += r.costo_margen_total_bob || 0;
-    return [
-      String(i + 1), it.codigo, it.nombre + (it.marca ? '\n' + it.marca : ''), cantidad,
-      fmt(r.precio_unit_moneda) + ' ' + r.moneda_precio,
-      fmt(r.precio_unit_moneda * r.unidades) + ' ' + r.moneda_precio + (r.moneda_precio !== base ? '\n' + fmt(r.valor_compra_bob) + ' Bs' : ''),
-      fmt(r.compra_unit_bob), fmt(r.gasto_unit_bob) + (r.aumento_pct !== null ? '\n+' + fmt(r.aumento_pct, 1) + ' %' : ''),
-      fmt(r.costo_unit_bob), fmt(r.costo_margen_bob), fmt(r.costo_total_bob), fmt(r.costo_margen_total_bob)
-    ].map(t);
+    defs.forEach((c, k) => { if (c[3]) sumas[k] += c[3](r) || 0; });
+    return fijas.concat([cantidad], defs.map(c => c[2](r))).map(t);
+  });
+  const estilos = { 0: { cellWidth: 6 }, 1: { cellWidth: 20 }, 2: { cellWidth: defs.length > 6 ? 44 : 62 }, 3: { cellWidth: 28 } };
+  defs.forEach((c, k) => {
+    estilos[4 + k] = { halign: 'right' };
+    if (c[0] === 'costo') Object.assign(estilos[4 + k], { fontStyle: 'bold', fillColor: [227, 241, 243] });
+    if (c[0] === 'costoTotal') estilos[4 + k].fontStyle = 'bold';
   });
   doc.autoTable({
     startY: y + 2, margin: { left: margen, right: margen }, theme: 'striped',
-    head: [['#', 'Código', 'Producto', 'Cantidad', 'Precio/u', 'Subtotal compra', 'Compra/u (Bs)', 'Gastos/u (Bs)', 'Costo/u (Bs)', 'Precio sugerido/u (Bs)', 'Costo total sin margen (Bs)', 'Precio sugerido total (Bs)']],
+    head: [['#', 'Código', 'Producto', 'Cantidad'].concat(defs.map(c => c[1]))],
     body: filas,
-    foot: [['', '', 'Totales', fmt(tot.unidades, 0) + ' u.', '', fmt(totSubtotal) + ' Bs', '', fmt(totGastos), '', '', fmt(totCosto), fmt(totSugerido)].map(t)],
+    foot: [['', '', 'Totales', fmt(tot.unidades, 0) + ' u.'].concat(defs.map((c, k) => (c[3] ? fmt(sumas[k]) + (c[4] || '') : ''))).map(t)],
     headStyles: { fillColor: COLOR, fontSize: 7.5, valign: 'middle' },
     footStyles: { fillColor: [232, 238, 240], textColor: [30, 39, 51], fontSize: 8 },
-    styles: { fontSize: 7.8, cellPadding: 1.3, valign: 'middle' },
-    columnStyles: {
-      0: { cellWidth: 6 }, 1: { cellWidth: 20 }, 2: { cellWidth: 44 }, 3: { cellWidth: 28 },
-      4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' },
-      8: { halign: 'right', fontStyle: 'bold', fillColor: [227, 241, 243] }, 9: { halign: 'right' }, 10: { halign: 'right', fontStyle: 'bold' }, 11: { halign: 'right' }
-    },
+    styles: { fontSize: defs.length > 6 ? 7.8 : 8.5, cellPadding: 1.3, valign: 'middle' },
+    columnStyles: estilos,
     didParseCell: c => { if (c.section === 'foot' && c.column.index >= 4) c.cell.styles.halign = 'right'; }
   });
 
@@ -177,8 +194,10 @@ export async function descargarPdfLista(d) {
   doc.setTextColor(...GRIS);
   const notas = [
     'Subtotal compra = unidades x precio por unidad, sin otros costos. Gastos/u = parte de los gastos de importación que carga cada unidad (el % es el aumento sobre el precio de compra).',
-    'Costo/u = compra/u + gastos/u. Costo total sin margen = (compra + gastos) de toda la cantidad = costo/u x unidades. Precio sugerido = costo/u + margen sugerido (el de la lista, salvo que el producto tenga uno propio); el margen no cambia el costo.'
+    'Costo/u = compra/u + gastos/u. Costo total sin margen = (compra + gastos) de toda la cantidad = costo/u x unidades.' +
+      (col.sugerido || col.sugeridoTotal ? ' Precio sugerido = costo/u + margen sugerido (el de la lista, salvo que el producto tenga uno propio); el margen no cambia el costo.' : '')
   ];
+  if (!sec.notas) notas.length = 0;
   if (d.errores && d.errores.length) notas.push('ATENCIÓN - problemas en la lista: ' + d.errores.slice(0, 5).join(' '));
   notas.forEach(n => {
     const lineas = doc.splitTextToSize(t(n), ancho - margen * 2);

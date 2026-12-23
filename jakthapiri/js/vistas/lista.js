@@ -5,14 +5,14 @@
  * se calcula al instante en el navegador con calculo.js, una copia generada automáticamente de
  * Calculo.gs (las mismas fórmulas). Al guardar, el servidor vuelve a calcular y guarda el resultado oficial.
  */
-import { descargarPdfLista } from '../pdf.js?v=20261222i';
-import { calcularLista, compararMetodos } from '../calculo.js?v=20261222i';
-import { api } from '../api.js?v=20261222i';
-import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222i';
+import { abrirDescarga } from '../exportar.js?v=20261222j';
+import { calcularLista, compararMetodos } from '../calculo.js?v=20261222j';
+import { api } from '../api.js?v=20261222j';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222j';
 import {
   h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
   aviso, avisoError, etiqueta, NOMBRES_ESTADO, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
-} from '../ui.js?v=20261222i';
+} from '../ui.js?v=20261222j';
 
 const OTRO = '__otro';
 
@@ -203,7 +203,7 @@ class EditorLista {
     }
     if (l.estado === 'CERRADA' && p.listasReabrir) botones.push(botonAccion('Reabrir', '', () => this.cambiarEstado('BORRADOR')));
     if (p.listasEditar) botones.push(botonAccion('Duplicar', '', () => this.duplicar()));
-    botones.push(botonAccion('Descargar PDF', '', () => this.descargarPdf()));
+    botones.push(h('button', { class: 'boton', type: 'button', onclick: () => this.descargar() }, 'Descargar'));
     if (l.estado !== 'ANULADA' && p.listasEditar) botones.push(botonAccion('Anular', 'peligro', () => this.anular()));
 
     const barra = h('div', { class: 'barra-titulo barra-fija' },
@@ -943,10 +943,17 @@ class EditorLista {
 
   /* ---------- Acciones ---------- */
 
-  async descargarPdf() {
+  /** Abre la ventana para elegir columnas y descargar en PDF o Excel. */
+  descargar() {
     if (this.editable) this.recalcular();
+    abrirDescarga(() => this.datosExportar(), () => {
+      if (this.sucio) aviso('La descarga incluye los cambios que todavía no guardaste.');
+    });
+  }
+
+  datosExportar() {
     const d = this.datosCalculo();
-    await descargarPdfLista({
+    return {
       sistema: this.ctx.catalogos.nombreSistema || 'Jakthapiri',
       usuario: this.ctx.usuario.nombre,
       lista: this.lista,
@@ -958,17 +965,7 @@ class EditorLista {
       resGastos: this.resGastos,
       totales: this.calculo && this.calculo.totales,
       errores: this.calculo && this.calculo.errores
-    });
-    if (this.sucio) aviso('El PDF incluye los cambios que todavía no guardaste.');
-  }
-
-  async guardar(silencioso) {
-    this.recalcularLuego.cancelar();
-    const r = await api('listaGuardar', Object.assign({ id: this.lista.id }, this.pedido()));
-    this.cargarDatos(r);
-    this.dibujar();
-    if (this.gastos.some(g => g.id_nombre_gasto)) this.ctx.recargarCatalogos().catch(() => {});
-    if (!silencioso) aviso('Lista guardada.', 'exito');
+    };
   }
 
   async guardarYSalir() {
