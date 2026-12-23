@@ -4,7 +4,7 @@
  * api('accion', datos) devuelve "data" o lanza un ErrorApi { codigo, mensaje }.
  * Se envía como text/plain para que el navegador no haga la consulta previa (CORS).
  */
-import { API_URL } from './config.js?v=20261222k';
+import { API_URL } from './config.js?v=20261222l';
 
 const CLAVE_TOKEN = 'jk_token';
 let tokenEnMemoria = null;

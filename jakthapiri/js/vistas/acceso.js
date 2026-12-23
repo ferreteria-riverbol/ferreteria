@@ -1,9 +1,9 @@
 /**
  * Jakthapiri — inicio de sesión y cambio obligatorio de contraseña.
  */
-import { api, guardarToken } from '../api.js?v=20261222k';
-import { h, campo } from '../ui.js?v=20261222k';
-import { NOMBRE_SISTEMA } from '../config.js?v=20261222k';
+import { api, guardarToken } from '../api.js?v=20261222l';
+import { h, campo } from '../ui.js?v=20261222l';
+import { NOMBRE_SISTEMA } from '../config.js?v=20261222l';
 
 export function pantallaAcceso(alEntrar) {
   const usuario = h('input', { type: 'text', autocomplete: 'username', autocapitalize: 'off', required: true });

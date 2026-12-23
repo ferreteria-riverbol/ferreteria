@@ -3,8 +3,8 @@
  *
  * columnasProducto() define cada columna de precios una sola vez: el PDF y el Excel usan la misma lista.
  */
-import { h, modal, aviso, fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222k';
-import { descargarPdfLista } from './pdf.js?v=20261222k';
+import { h, modal, aviso, fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222l';
+import { descargarPdfLista } from './pdf.js?v=20261222l';
 
 const CLAVE_PREFERENCIAS = 'jk_exportar_v1';
 
@@ -13,7 +13,8 @@ export const COLUMNAS = [
   { id: 'precio', titulo: 'Precio por unidad', ayuda: 'en la moneda de compra', defecto: true },
   { id: 'subtotal', titulo: 'Subtotal compra', ayuda: 'unidades × precio, sin otros costos', defecto: true },
   { id: 'compra', titulo: 'Compra/u (Bs)', ayuda: 'precio por unidad en bolivianos', defecto: true },
-  { id: 'gastos', titulo: 'Gastos/u (Bs)', ayuda: 'gastos de importación por unidad y % de aumento', defecto: true },
+  { id: 'asignado', titulo: 'Gastos asignados (Bs)', ayuda: 'parte de los gastos que le toca al producto', defecto: true },
+  { id: 'gastos', titulo: 'Gastos/u (Bs)', ayuda: 'gastos asignados ÷ unidades, y % de aumento', defecto: true },
   { id: 'costo', titulo: 'Costo/u (Bs)', ayuda: 'compra + gastos, por unidad', defecto: true },
   { id: 'sugerido', titulo: 'Precio sugerido/u (Bs)', ayuda: 'costo + margen sugerido', defecto: true },
   { id: 'costoTotal', titulo: 'Costo total sin margen (Bs)', ayuda: 'de toda la cantidad', defecto: true },
@@ -30,7 +31,10 @@ export const SECCIONES = [
 function leerPreferencias() {
   try {
     const p = JSON.parse(localStorage.getItem(CLAVE_PREFERENCIAS) || 'null');
-    if (p && p.columnas && p.secciones) return p;
+    if (p && p.columnas && p.secciones) {
+      COLUMNAS.forEach(c => { if (p.columnas[c.id] === undefined) p.columnas[c.id] = c.defecto; }); // columnas nuevas
+      return p;
+    }
   } catch (e) { /* sin almacenamiento */ }
   const columnas = {}, secciones = {};
   COLUMNAS.forEach(c => { columnas[c.id] = c.defecto; });
@@ -87,7 +91,7 @@ export function abrirDescarga(obtenerDatos, alTerminar) {
           h('button', { class: 'boton chico', type: 'button', onclick: () => marcarTodas(false) }, 'Desmarcar todas'),
           h('button', {
             class: 'boton chico', type: 'button', title: 'Solo los costos, sin precios sugeridos',
-            onclick: () => COLUMNAS.forEach(c => { casillas['columnas:' + c.id].checked = ['precio', 'subtotal', 'compra', 'gastos', 'costo', 'costoTotal'].indexOf(c.id) !== -1; })
+            onclick: () => COLUMNAS.forEach(c => { casillas['columnas:' + c.id].checked = ['precio', 'subtotal', 'compra', 'asignado', 'gastos', 'costo', 'costoTotal'].indexOf(c.id) !== -1; })
           }, 'Solo costos'))),
       h('div', null,
         h('h3', null, 'Secciones'),
@@ -153,7 +157,7 @@ export function descargarExcelLista(d, seleccion) {
     filasLista.push([], ['Resumen', '']);
     filasLista.push(['Productos', tot.items], ['Unidades', tot.unidades], ['Cajas', Math.round((tot.cajas || 0) * 100) / 100]);
     if (col.subtotal || col.compra) filasLista.push(['Total compra (Bs)', tot.compra_bob]);
-    if (col.gastos || col.costo || col.costoTotal) filasLista.push(['Gastos de importación (Bs)', tot.gastos_bob]);
+    if (col.asignado || col.gastos || col.costo || col.costoTotal) filasLista.push(['Gastos de importación (Bs)', tot.gastos_bob]);
     if (col.costo || col.costoTotal) filasLista.push(['Costo total sin margen (Bs)', tot.costo_bob], ['Factor de importación', tot.factor_importacion || '']);
     if (col.sugerido || col.sugeridoTotal) filasLista.push(['Precio sugerido total (Bs)', d.resultados.reduce((a, r) => a + (r && r.costo_margen_total_bob ? r.costo_margen_total_bob : 0), 0)]);
   }
@@ -171,6 +175,7 @@ export function descargarExcelLista(d, seleccion) {
   if (col.precio) { agregarCol('Precio por unidad', 14, FORMATO_NUMERO); agregarCol('Moneda del precio', 10); }
   if (col.subtotal) { agregarCol('Subtotal compra (moneda)', 16, FORMATO_NUMERO); agregarCol('Subtotal compra (Bs)', 16, FORMATO_NUMERO); }
   if (col.compra) agregarCol('Compra/u (Bs)', 13, FORMATO_NUMERO);
+  if (col.asignado) agregarCol('Gastos asignados (Bs)', 16, FORMATO_NUMERO);
   if (col.gastos) { agregarCol('Gastos/u (Bs)', 13, FORMATO_NUMERO); agregarCol('Aumento (%)', 11, FORMATO_NUMERO); }
   if (col.costo) agregarCol('Costo/u (Bs)', 13, FORMATO_NUMERO);
   if (col.sugerido) agregarCol('Precio sugerido/u (Bs)', 16, FORMATO_NUMERO);
@@ -187,6 +192,7 @@ export function descargarExcelLista(d, seleccion) {
     if (col.precio) { poner(r.precio_unit_moneda); poner(r.moneda_precio); }
     if (col.subtotal) { poner(r.precio_unit_moneda * r.unidades); poner(r.valor_compra_bob, true); }
     if (col.compra) poner(r.compra_unit_bob);
+    if (col.asignado) poner(r.gasto_asignado_bob, true);
     if (col.gastos) { poner(r.gasto_unit_bob); poner(r.aumento_pct); }
     if (col.costo) poner(r.costo_unit_bob);
     if (col.sugerido) poner(r.costo_margen_bob);

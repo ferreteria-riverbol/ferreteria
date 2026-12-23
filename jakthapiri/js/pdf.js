@@ -2,7 +2,7 @@
  * Jakthapiri — PDF de una lista de importación (tamaño carta, horizontal), con jsPDF y jsPDF-AutoTable.
  * Las bibliotecas se cargan solo la primera vez que se pide un PDF.
  */
-import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222k';
+import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222l';
 
 const URL_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
 const URL_AUTOTABLE = 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js';
@@ -49,7 +49,7 @@ function textoMargen(tipo, valor) {
  *              secciones: { resumen, gastos, notas } } (ver exportar.js). Sin selección se incluye todo.
  */
 export async function descargarPdfLista(d, seleccion) {
-  const todo = { columnas: { precio: true, subtotal: true, compra: true, gastos: true, costo: true, sugerido: true, costoTotal: true, sugeridoTotal: true, mercado: false },
+  const todo = { columnas: { precio: true, subtotal: true, compra: true, asignado: true, gastos: true, costo: true, sugerido: true, costoTotal: true, sugeridoTotal: true, mercado: false },
     secciones: { resumen: true, gastos: true, notas: true } };
   const col = (seleccion || todo).columnas;
   const sec = (seleccion || todo).secciones;
@@ -101,7 +101,7 @@ export async function descargarPdfLista(d, seleccion) {
   if (sec.resumen) {
     const resumen = [['Productos', fmt(tot.items, 0) + ' ítems · ' + fmt(tot.unidades, 0) + ' unidades · ' + String(Math.round((tot.cajas || 0) * 100) / 100).replace('.', ',') + ' cajas']];
     if (col.subtotal || col.compra) resumen.push(['Total compra', fmt(tot.compra_bob) + ' Bs' + enMoneda(tot.compra_bob)]);
-    if (col.gastos || col.costo || col.costoTotal) resumen.push(['Gastos de importación', fmt(tot.gastos_bob) + ' Bs' + enMoneda(tot.gastos_bob)]);
+    if (col.asignado || col.gastos || col.costo || col.costoTotal) resumen.push(['Gastos de importación', fmt(tot.gastos_bob) + ' Bs' + enMoneda(tot.gastos_bob)]);
     if (col.costo || col.costoTotal) {
       resumen.push(['Costo total sin margen (compra + gastos)', fmt(tot.costo_bob) + ' Bs' + enMoneda(tot.costo_bob)]);
       resumen.push(['Factor de importación', tot.factor_importacion ? fmt(tot.factor_importacion, 3) : '-']);
@@ -151,7 +151,8 @@ export async function descargarPdfLista(d, seleccion) {
     ['precio', 'Precio/u', r => fmt(r.precio_unit_moneda) + ' ' + r.moneda_precio, null],
     ['subtotal', 'Subtotal compra', r => fmt(r.precio_unit_moneda * r.unidades) + ' ' + r.moneda_precio + (r.moneda_precio !== base ? '\n' + fmt(r.valor_compra_bob) + ' Bs' : ''), r => r.valor_compra_bob, ' Bs'],
     ['compra', 'Compra/u (Bs)', r => fmt(r.compra_unit_bob), null],
-    ['gastos', 'Gastos/u (Bs)', r => fmt(r.gasto_unit_bob) + (r.aumento_pct !== null && r.aumento_pct !== undefined ? '\n+' + fmt(r.aumento_pct, 1) + ' %' : ''), r => r.gasto_asignado_bob],
+    ['asignado', 'Gastos asignados (Bs)', r => fmt(r.gasto_asignado_bob) + (tot.gastos_bob > 0 ? '\n' + fmt(r.gasto_asignado_bob / tot.gastos_bob * 100, 1) + ' %' : ''), r => r.gasto_asignado_bob],
+    ['gastos', 'Gastos/u (Bs)', r => fmt(r.gasto_unit_bob) + (r.aumento_pct !== null && r.aumento_pct !== undefined ? '\n+' + fmt(r.aumento_pct, 1) + ' %' : ''), null],
     ['costo', 'Costo/u (Bs)', r => fmt(r.costo_unit_bob), null],
     ['sugerido', 'Precio sugerido/u (Bs)', r => fmt(r.costo_margen_bob), null],
     ['costoTotal', 'Costo total sin margen (Bs)', r => fmt(r.costo_total_bob), r => r.costo_total_bob],
@@ -193,7 +194,7 @@ export async function descargarPdfLista(d, seleccion) {
   doc.setFontSize(7.5);
   doc.setTextColor(...GRIS);
   const notas = [
-    'Subtotal compra = unidades x precio por unidad, sin otros costos. Gastos/u = parte de los gastos de importación que carga cada unidad (el % es el aumento sobre el precio de compra).',
+    'Subtotal compra = unidades x precio por unidad, sin otros costos. Gastos asignados = parte de los gastos de importación que le toca a cada producto según el método de reparto (suman el total de gastos). Gastos/u = gastos asignados / unidades (el % es el aumento sobre el precio de compra).',
     'Costo/u = compra/u + gastos/u. Costo total sin margen = (compra + gastos) de toda la cantidad = costo/u x unidades.' +
       (col.sugerido || col.sugeridoTotal ? ' Precio sugerido = costo/u + margen sugerido (el de la lista, salvo que el producto tenga uno propio); el margen no cambia el costo.' : '')
   ];

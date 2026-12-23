@@ -2,8 +2,8 @@
  * Jakthapiri — configuración: nombres de gasto, categorías, monedas, unidades y ajustes generales.
  * Cada sección aparece según los permisos del usuario.
  */
-import { api } from '../api.js?v=20261222k';
-import { h, agregar, vaciar, campo, entrada, modal, aviso, etiqueta, botonAccion, NOMBRES_METODO, NOMBRES_MARGEN } from '../ui.js?v=20261222k';
+import { api } from '../api.js?v=20261222l';
+import { h, agregar, vaciar, campo, entrada, modal, aviso, etiqueta, botonAccion, NOMBRES_METODO, NOMBRES_MARGEN } from '../ui.js?v=20261222l';
 
 export async function vistaConfiguracion(contenedor, params, ctx) {
   const p = ctx.permisos;
