@@ -3,15 +3,17 @@
  *
  * columnasProducto() define cada columna de precios una sola vez: el PDF y el Excel usan la misma lista.
  */
-import { h, modal, aviso, fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222l';
-import { descargarPdfLista } from './pdf.js?v=20261222l';
+import { h, modal, aviso, fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222n';
+import { descargarPdfLista } from './pdf.js?v=20261222n';
 
 const CLAVE_PREFERENCIAS = 'jk_exportar_v1';
 
 /** Columnas de precios que se pueden elegir. Las de identificación (código, producto, cantidad) van siempre. */
 export const COLUMNAS = [
+  { id: 'unidCaja', titulo: 'Unid./caja', ayuda: 'unidades por caja cerrada', defecto: true },
   { id: 'precio', titulo: 'Precio por unidad', ayuda: 'en la moneda de compra', defecto: true },
   { id: 'subtotal', titulo: 'Subtotal compra', ayuda: 'unidades × precio, sin otros costos', defecto: true },
+  { id: 'margen', titulo: 'Margen sugerido', ayuda: 'el margen que usa cada producto', defecto: false },
   { id: 'compra', titulo: 'Compra/u (Bs)', ayuda: 'precio por unidad en bolivianos', defecto: true },
   { id: 'asignado', titulo: 'Gastos asignados (Bs)', ayuda: 'parte de los gastos que le toca al producto', defecto: true },
   { id: 'gastos', titulo: 'Gastos/u (Bs)', ayuda: 'gastos asignados ÷ unidades, y % de aumento', defecto: true },
@@ -19,7 +21,7 @@ export const COLUMNAS = [
   { id: 'sugerido', titulo: 'Precio sugerido/u (Bs)', ayuda: 'costo + margen sugerido', defecto: true },
   { id: 'costoTotal', titulo: 'Costo total sin margen (Bs)', ayuda: 'de toda la cantidad', defecto: true },
   { id: 'sugeridoTotal', titulo: 'Precio sugerido total (Bs)', ayuda: 'de toda la cantidad', defecto: true },
-  { id: 'mercado', titulo: 'Precio de mercado (Bs)', ayuda: 'si lo cargaste', defecto: false }
+  { id: 'mercado', titulo: 'Mercado (Bs)', ayuda: 'precio de mercado, si lo cargaste', defecto: false }
 ];
 
 export const SECCIONES = [
@@ -91,12 +93,12 @@ export function abrirDescarga(obtenerDatos, alTerminar) {
           h('button', { class: 'boton chico', type: 'button', onclick: () => marcarTodas(false) }, 'Desmarcar todas'),
           h('button', {
             class: 'boton chico', type: 'button', title: 'Solo los costos, sin precios sugeridos',
-            onclick: () => COLUMNAS.forEach(c => { casillas['columnas:' + c.id].checked = ['precio', 'subtotal', 'compra', 'asignado', 'gastos', 'costo', 'costoTotal'].indexOf(c.id) !== -1; })
+            onclick: () => COLUMNAS.forEach(c => { casillas['columnas:' + c.id].checked = ['unidCaja', 'precio', 'subtotal', 'compra', 'asignado', 'gastos', 'costo', 'costoTotal'].indexOf(c.id) !== -1; })
           }, 'Solo costos'))),
       h('div', null,
         h('h3', null, 'Secciones'),
         SECCIONES.map(s => casilla('secciones', s)),
-        h('p', { class: 'chico suave' }, 'El PDF sale en tamaño carta horizontal. El Excel trae los números como números, listos para sumar o filtrar.'))),
+        h('p', { class: 'chico suave' }, 'El PDF sale en tamaño carta horizontal. El Excel trae lo mismo que el PDF, en una hoja, con las columnas en el mismo orden que en el sistema y los números como números (listos para sumar o filtrar).'))),
     acciones: [
       { texto: 'Cancelar' },
       { texto: 'Descargar Excel', onClick: () => descargar('excel') },
@@ -107,24 +109,32 @@ export function abrirDescarga(obtenerDatos, alTerminar) {
 
 /* ---------- Excel ---------- */
 
+const BORDE = { style: 'thin', color: { rgb: 'D5DEE3' } };
+const E = {
+  titulo: { font: { bold: true, sz: 15, color: { rgb: '0A4652' } } },
+  subtitulo: { font: { bold: true, sz: 12, color: { rgb: '1E2733' } } },
+  etiqueta: { font: { bold: true, color: { rgb: '5B6878' } } },
+  seccion: { font: { bold: true, sz: 12, color: { rgb: '0A4652' } } },
+  encabezado: {
+    font: { bold: true, color: { rgb: 'FFFFFF' } }, fill: { fgColor: { rgb: '0A4652' } },
+    alignment: { vertical: 'center', horizontal: 'center', wrapText: true }, border: { top: BORDE, bottom: BORDE, left: BORDE, right: BORDE }
+  },
+  celda: { alignment: { vertical: 'center' }, border: { top: BORDE, bottom: BORDE, left: BORDE, right: BORDE } },
+  alterna: { fill: { fgColor: { rgb: 'F6F8FA' } } },
+  destacado: { font: { bold: true }, fill: { fgColor: { rgb: 'E3F1F3' } } },
+  total: { font: { bold: true }, fill: { fgColor: { rgb: 'E8EEF0' } }, border: { top: { style: 'medium', color: { rgb: '0A4652' } }, bottom: BORDE } },
+  nota: { font: { italic: true, sz: 9, color: { rgb: '5B6878' } } }
+};
+
 const FORMATO_NUMERO = '#,##0.00';
 const FORMATO_TASA = '#,##0.0000';
 const FORMATO_ENTERO = '#,##0';
+const FORMATO_PORCENTAJE = '0.0"%"';
 
-/** Hoja de cálculo a partir de filas; formatos: { columna: formato } aplicado a las filas de datos. */
-function hojaDesdeFilas(XLSX, filas, formatos, anchos) {
-  const hoja = XLSX.utils.aoa_to_sheet(filas);
-  const rango = XLSX.utils.decode_range(hoja['!ref']);
-  for (let r = 1; r <= rango.e.r; r++) {
-    Object.keys(formatos).forEach(c => {
-      const celda = hoja[XLSX.utils.encode_cell({ r, c: Number(c) })];
-      if (celda && celda.t === 'n') celda.z = formatos[c];
-    });
-  }
-  hoja['!cols'] = anchos.map(w => ({ wch: w }));
-  return hoja;
-}
-
+/**
+ * Excel igual al PDF: una sola hoja con los datos de la lista, el resumen, los gastos y la tabla de productos,
+ * con las columnas elegidas en el mismo orden que en el sistema. Los números quedan como números.
+ */
 export function descargarExcelLista(d, seleccion) {
   const XLSX = window.XLSX;
   if (!XLSX) throw new Error('No se pudo cargar la biblioteca de Excel. Revisa tu conexión y recarga la página.');
@@ -133,99 +143,176 @@ export function descargarExcelLista(d, seleccion) {
   const l = d.lista;
   const base = l.monedaBase || 'BOB';
   const tot = d.totales || {};
-  const libro = XLSX.utils.book_new();
 
-  // ---------- Hoja "Lista" ----------
+  const filas = [];       // filas de la hoja
+  const formatos = {};    // 'fila,col' → formato de número
+  const estilos = {};     // 'fila,col' → estilo (colores, negrita)
+  const anchos = [];      // ancho de cada columna
+  // Redondea como se ve en el sistema, así las sumas de Excel dan lo mismo que la pantalla.
+  const redondear = (v, f) => {
+    if (typeof v !== 'number' || !f) return v;
+    const dec = f === FORMATO_TASA ? 4 : f === FORMATO_PORCENTAJE ? 1 : f === FORMATO_ENTERO ? 0 : f === '0.000' ? 3 : f === '#,##0.##' ? 2 : 2;
+    const m = Math.pow(10, dec);
+    return Math.round(v * m) / m;
+  };
+  const estilo = (r, s, desde, hasta) => {
+    const fin = hasta === undefined ? Math.max(filas[r].length - 1, desde || 0) : hasta;
+    for (let c = desde || 0; c <= fin; c++) estilos[r + ',' + c] = Object.assign({}, estilos[r + ',' + c] || {}, s);
+  };
+  const fila = (valores, formatosFila) => {
+    const r = filas.length;
+    valores = valores.map((v, c) => redondear(v, (formatosFila || [])[c]));
+    filas.push(valores);
+    (formatosFila || []).forEach((f, c) => { if (f) formatos[r + ',' + c] = f; });
+    if (valores.filter(v => v !== '' && v !== null && v !== undefined).length > 1) valores.forEach((v, c) => {
+      const largo = String(v === null || v === undefined ? '' : (typeof v === 'number' ? fmt(v) : v)).split('\n')[0].length;
+      anchos[c] = Math.min(Math.max(anchos[c] || 6, largo + 2), 48);
+    });
+    return r;
+  };
+
+  // ---------- Encabezado (como el PDF) ----------
+  estilo(fila(['Lista de importación ' + l.id]), E.titulo);
+  estilo(fila([d.cab.nombre || '']), E.subtitulo);
+  fila(['Estado: ' + (({ BORRADOR: 'Borrador', CERRADA: 'Terminada', ANULADA: 'Anulada' })[l.estado] || l.estado) +
+    ' · Generado el ' + new Date().toLocaleString('es-BO') + (d.usuario ? ' por ' + d.usuario : '')]);
+  fila([]);
   const monedas = {};
   monedas[d.cab.moneda_compra] = true;
   d.items.forEach(it => { monedas[it.moneda_precio] = true; });
   d.gastos.forEach(g => { monedas[g.moneda] = true; });
-  const filasLista = [
-    ['Lista de importación', l.id],
-    ['Nombre', d.cab.nombre || ''],
-    ['Estado', ({ BORRADOR: 'Borrador', CERRADA: 'Terminada', ANULADA: 'Anulada' })[l.estado] || l.estado],
-    ['Proveedor', d.cab.proveedor || ''],
-    ['País de origen', d.cab.pais_origen || ''],
-    ['Fecha de la lista', fmtFecha(d.cab.fecha)],
-    ['Moneda de compra', d.cab.moneda_compra],
-    ['Método de reparto', NOMBRES_METODO[d.cab.metodo_reparto] || d.cab.metodo_reparto],
-    ['Margen sugerido', textoMargenCorto(d.cab.margen_tipo, d.cab.margen_valor)],
-    ['Notas', d.cab.notas || '']
-  ];
-  Object.keys(monedas).filter(m => m && m !== base).forEach(m => filasLista.push(['Tipo de cambio ' + m + ' (Bs por 1 ' + m + ')', Number(d.tasas[m]) || '']));
+  const textoTasas = Object.keys(monedas).filter(m => m && m !== base).map(m => '1 ' + m + ' = ' + fmt(d.tasas[m], 4) + ' Bs').join('   ') || 'Sin conversión';
+  [
+    ['Proveedor', d.cab.proveedor || '-', '', 'Fecha de la lista', fmtFecha(d.cab.fecha)],
+    ['País de origen', d.cab.pais_origen || '-', '', 'Moneda de compra', d.cab.moneda_compra],
+    ['Tipo de cambio', textoTasas, '', 'Método de reparto', NOMBRES_METODO[d.cab.metodo_reparto] || d.cab.metodo_reparto],
+    ['Margen sugerido', textoMargenCorto(d.cab.margen_tipo, d.cab.margen_valor), '', 'Notas', d.cab.notas || '-']
+  ].forEach(v => { const r = fila(v); estilo(r, E.etiqueta, 0, 0); estilo(r, E.etiqueta, 3, 3); });
+
+  // ---------- Resumen ----------
   if (sec.resumen) {
-    filasLista.push([], ['Resumen', '']);
-    filasLista.push(['Productos', tot.items], ['Unidades', tot.unidades], ['Cajas', Math.round((tot.cajas || 0) * 100) / 100]);
-    if (col.subtotal || col.compra) filasLista.push(['Total compra (Bs)', tot.compra_bob]);
-    if (col.asignado || col.gastos || col.costo || col.costoTotal) filasLista.push(['Gastos de importación (Bs)', tot.gastos_bob]);
-    if (col.costo || col.costoTotal) filasLista.push(['Costo total sin margen (Bs)', tot.costo_bob], ['Factor de importación', tot.factor_importacion || '']);
-    if (col.sugerido || col.sugeridoTotal) filasLista.push(['Precio sugerido total (Bs)', d.resultados.reduce((a, r) => a + (r && r.costo_margen_total_bob ? r.costo_margen_total_bob : 0), 0)]);
+    fila([]);
+    const titulos = ['Productos', 'Unidades', 'Cajas'], valores = [tot.items, tot.unidades, Math.round((tot.cajas || 0) * 100) / 100], fmts = [FORMATO_ENTERO, FORMATO_ENTERO, '#,##0.##'];
+    if (col.subtotal || col.compra) { titulos.push('Total compra (Bs)'); valores.push(tot.compra_bob); fmts.push(FORMATO_NUMERO); }
+    if (col.asignado || col.gastos || col.costo || col.costoTotal) { titulos.push('Gastos de importación (Bs)'); valores.push(tot.gastos_bob); fmts.push(FORMATO_NUMERO); }
+    if (col.costo || col.costoTotal) {
+      titulos.push('Costo total sin margen (Bs)', 'Factor de importación'); valores.push(tot.costo_bob, tot.factor_importacion || ''); fmts.push(FORMATO_NUMERO, '0.000');
+    }
+    if (col.sugerido || col.sugeridoTotal) {
+      titulos.push('Precio sugerido total (Bs)');
+      valores.push(d.resultados.reduce((a, r) => a + (r && r.costo_margen_total_bob ? r.costo_margen_total_bob : 0), 0));
+      fmts.push(FORMATO_NUMERO);
+    }
+    estilo(fila(['Resumen']), E.seccion);
+    estilo(fila(titulos), E.encabezado);
+    estilo(fila(valores, fmts), E.total);
   }
-  filasLista.push([], ['Generado', new Date().toLocaleString('es-BO') + (d.usuario ? ' por ' + d.usuario : '')]);
-  const hojaLista = XLSX.utils.aoa_to_sheet(filasLista);
-  Object.keys(hojaLista).forEach(k => { if (k[0] !== '!' && k[0] === 'B' && hojaLista[k].t === 'n') hojaLista[k].z = FORMATO_NUMERO; });
-  hojaLista['!cols'] = [{ wch: 34 }, { wch: 48 }];
-  XLSX.utils.book_append_sheet(libro, hojaLista, 'Lista');
 
-  // ---------- Hoja "Productos" ----------
-  const enc = ['N°', 'Código', 'Producto', 'Marca', 'Cantidad', 'Por', 'Unidades', 'Unid./caja', 'Cajas'];
-  const anchos = [5, 14, 36, 14, 10, 10, 10, 10, 8];
-  const formatos = { 4: '#,##0.##', 6: FORMATO_ENTERO, 7: FORMATO_ENTERO, 8: '#,##0.##' };
-  const agregarCol = (titulo, ancho, formato) => { if (formato) formatos[enc.length] = formato; enc.push(titulo); anchos.push(ancho); };
-  if (col.precio) { agregarCol('Precio por unidad', 14, FORMATO_NUMERO); agregarCol('Moneda del precio', 10); }
-  if (col.subtotal) { agregarCol('Subtotal compra (moneda)', 16, FORMATO_NUMERO); agregarCol('Subtotal compra (Bs)', 16, FORMATO_NUMERO); }
-  if (col.compra) agregarCol('Compra/u (Bs)', 13, FORMATO_NUMERO);
-  if (col.asignado) agregarCol('Gastos asignados (Bs)', 16, FORMATO_NUMERO);
-  if (col.gastos) { agregarCol('Gastos/u (Bs)', 13, FORMATO_NUMERO); agregarCol('Aumento (%)', 11, FORMATO_NUMERO); }
-  if (col.costo) agregarCol('Costo/u (Bs)', 13, FORMATO_NUMERO);
-  if (col.sugerido) agregarCol('Precio sugerido/u (Bs)', 16, FORMATO_NUMERO);
-  if (col.costoTotal) agregarCol('Costo total sin margen (Bs)', 18, FORMATO_NUMERO);
-  if (col.sugeridoTotal) agregarCol('Precio sugerido total (Bs)', 18, FORMATO_NUMERO);
-  if (col.mercado) agregarCol('Precio de mercado (Bs)', 15, FORMATO_NUMERO);
-
-  const sumas = {};
-  const filas = d.items.map((it, i) => {
-    const r = d.resultados[i] || {};
-    const fila = [i + 1, it.codigo, it.nombre, it.marca || '', Number(String(it.cantidad).replace(',', '.')) || 0,
-      it.cantidad_por === 'UNIDAD' ? 'Unidades' : 'Cajas', r.unidades || 0, r.unid_caja || 0, Math.round((r.cajas || 0) * 100) / 100];
-    const poner = (valor, clave) => { fila.push(valor === null || valor === undefined ? '' : valor); if (clave && typeof valor === 'number') sumas[fila.length - 1] = (sumas[fila.length - 1] || 0) + valor; };
-    if (col.precio) { poner(r.precio_unit_moneda); poner(r.moneda_precio); }
-    if (col.subtotal) { poner(r.precio_unit_moneda * r.unidades); poner(r.valor_compra_bob, true); }
-    if (col.compra) poner(r.compra_unit_bob);
-    if (col.asignado) poner(r.gasto_asignado_bob, true);
-    if (col.gastos) { poner(r.gasto_unit_bob); poner(r.aumento_pct); }
-    if (col.costo) poner(r.costo_unit_bob);
-    if (col.sugerido) poner(r.costo_margen_bob);
-    if (col.costoTotal) poner(r.costo_total_bob, true);
-    if (col.sugeridoTotal) poner(r.costo_margen_total_bob, true);
-    if (col.mercado) poner(r.precio_mercado_bob);
-    return fila;
-  });
-  const total = enc.map((_, c) => (c === 2 ? 'Totales' : c === 6 ? (tot.unidades || 0) : (sumas[c] !== undefined ? sumas[c] : '')));
-  const hojaProd = hojaDesdeFilas(XLSX, [enc].concat(filas, [total]), formatos, anchos);
-  hojaProd['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: filas.length, c: enc.length - 1 } }) };
-  XLSX.utils.book_append_sheet(libro, hojaProd, 'Productos');
-
-  // ---------- Hoja "Gastos" ----------
+  // ---------- Gastos ----------
   if (sec.gastos) {
-    const filasG = d.gastos.map((g, i) => {
+    fila([]);
+    estilo(fila(['Gastos y costos de importación']), E.seccion);
+    estilo(fila(['Gasto', 'Descripción', 'Moneda', 'Monto', 'Tipo de cambio', 'Monto (Bs)', 'Aplica a', 'Reparto', 'Estado']), E.encabezado);
+    d.gastos.forEach((g, i) => {
       const r = d.resGastos[i] || {};
-      return [g.nombre, g.descripcion || '', g.moneda, Number(g.monto) || 0, g.moneda === base ? 1 : (r.tasa || ''), r.monto_bob || 0,
+      fila([g.nombre, g.descripcion || '', g.moneda, Number(g.monto) || 0, g.moneda === base ? 1 : (r.tasa || ''), r.monto_bob || 0,
         g.aplica_a === 'TODOS' || !g.aplica_a || !g.aplica_a.length ? 'Todos' : [].concat(g.aplica_a).join(', '),
-        NOMBRES_METODO[r.metodo_reparto] || '', g.estado === 'PAGADO' ? 'Pagado' : 'Estimado'];
+        NOMBRES_METODO[r.metodo_reparto] || '', g.estado === 'PAGADO' ? 'Pagado' : 'Estimado'],
+        [null, null, null, FORMATO_NUMERO, FORMATO_TASA, FORMATO_NUMERO]);
     });
-    const totalG = ['Total de gastos', '', '', '', '', filasG.reduce((a, f) => a + (Number(f[5]) || 0), 0), '', '', ''];
-    const hojaG = hojaDesdeFilas(XLSX,
-      [['Gasto', 'Descripción', 'Moneda', 'Monto', 'Tipo de cambio', 'Monto (Bs)', 'Aplica a', 'Reparto', 'Estado']].concat(filasG, [totalG]),
-      { 3: FORMATO_NUMERO, 4: FORMATO_TASA, 5: FORMATO_NUMERO }, [30, 24, 9, 13, 13, 14, 20, 12, 10]);
-    XLSX.utils.book_append_sheet(libro, hojaG, 'Gastos');
+    estilo(fila(['Total de gastos', '', '', '', '', '', '', '', ''], []), E.total);
+    filas[filas.length - 1][5] = redondear(tot.gastos_bob || 0, FORMATO_NUMERO); formatos[(filas.length - 1) + ',5'] = FORMATO_NUMERO;
   }
 
+  // ---------- Productos: mismas columnas y orden que en el sistema ----------
+  fila([]);
+  estilo(fila(['Productos: costo de adquisición']), E.seccion);
+  // [id, título, valor(it, r), formato, total del pie (r) ]
+  const defs = [
+    ['unidCaja', 'Unid./caja', (it, r) => r.unid_caja, FORMATO_ENTERO],
+    ['precio', 'Precio por unidad', (it, r) => r.precio_unit_moneda, null],
+    ['subtotal', 'Subtotal compra', (it, r) => r.precio_unit_moneda * r.unidades, null],
+    ['subtotal', 'Subtotal compra (Bs)', (it, r) => r.valor_compra_bob, FORMATO_NUMERO, r => r.valor_compra_bob],
+    ['margen', 'Margen sugerido', (it, r) => etiquetaMargenItem(r), null],
+    ['compra', 'Compra/u (Bs)', (it, r) => r.compra_unit_bob, FORMATO_NUMERO],
+    ['asignado', 'Gastos asignados (Bs)', (it, r) => r.gasto_asignado_bob, FORMATO_NUMERO, r => r.gasto_asignado_bob],
+    ['gastos', 'Gastos/u (Bs)', (it, r) => r.gasto_unit_bob, FORMATO_NUMERO],
+    ['gastos', 'Aumento %', (it, r) => (r.aumento_pct === null || r.aumento_pct === undefined ? '' : r.aumento_pct), FORMATO_PORCENTAJE],
+    ['costo', 'Costo/u (Bs)', (it, r) => r.costo_unit_bob, FORMATO_NUMERO],
+    ['sugerido', 'Precio sugerido/u (Bs)', (it, r) => r.costo_margen_bob, FORMATO_NUMERO],
+    ['costoTotal', 'Costo total sin margen (Bs)', (it, r) => r.costo_total_bob, FORMATO_NUMERO, r => r.costo_total_bob],
+    ['sugeridoTotal', 'Precio sugerido total (Bs)', (it, r) => r.costo_margen_total_bob, FORMATO_NUMERO, r => r.costo_margen_total_bob || 0],
+    ['mercado', 'Mercado (Bs)', (it, r) => (r.precio_mercado_bob === null || r.precio_mercado_bob === undefined ? '' : r.precio_mercado_bob), FORMATO_NUMERO]
+  ].filter(c => col[c[0]]);
+
+  const filaEncabezado = fila(['#', 'Código', 'Producto', 'Marca', 'Cantidad', 'Unidades'].concat(defs.map(c => c[1])));
+  estilo(filaEncabezado, E.encabezado);
+  const colCosto = defs.findIndex(c => c[1] === 'Costo/u (Bs)');
+  const sumas = defs.map(() => 0);
+  d.items.forEach((it, i) => {
+    const r = d.resultados[i] || {};
+    const cajas = Math.round((r.cajas || 0) * 100) / 100;
+    const cantidad = it.cantidad_por === 'UNIDAD'
+      ? fmt(r.unidades, 0) + ' unidades (' + String(cajas).replace('.', ',') + ' cajas)'
+      : String(cajas).replace('.', ',') + ' caja' + (cajas === 1 ? '' : 's') + ' × ' + fmt(r.unid_caja, 0) + ' = ' + fmt(r.unidades, 0) + ' u.';
+    const valores = [i + 1, it.codigo, it.nombre, it.marca || '', cantidad, r.unidades || 0];
+    const fmts = [null, null, null, null, null, FORMATO_ENTERO];
+    defs.forEach((c, k) => {
+      let v = c[2](it, r);
+      if (v === null || v === undefined || (typeof v === 'number' && isNaN(v))) v = '';
+      valores.push(v);
+      // Precio y subtotal en la moneda del producto llevan la moneda en el formato (ej. 2,30 USD).
+      fmts.push(c[3] || (typeof v === 'number' ? '#,##0.00 "' + r.moneda_precio + '"' : null));
+      if (c[4]) sumas[k] += c[4](r) || 0;
+    });
+    const rf = fila(valores, fmts);
+    estilo(rf, Object.assign({}, E.celda, i % 2 ? E.alterna : {}));
+    if (colCosto !== -1) estilo(rf, E.destacado, 6 + colCosto, 6 + colCosto);
+  });
+  const filaTotales = ['', '', 'Totales del pedido', '', '', tot.unidades || 0].concat(defs.map((c, k) => (c[4] ? sumas[k] : '')));
+  estilo(fila(filaTotales, [null, null, null, null, null, FORMATO_ENTERO].concat(defs.map(c => (c[4] ? FORMATO_NUMERO : null)))), E.total);
+
+  // ---------- Notas ----------
+  if (sec.notas) {
+    fila([]);
+    estilo(fila(['Subtotal compra = unidades × precio por unidad, sin otros costos. Gastos asignados = parte de los gastos de importación que le toca a cada producto (suman el total de gastos). Gastos/u = gastos asignados ÷ unidades.']), E.nota);
+    estilo(fila(['Costo/u = compra/u + gastos/u. Costo total sin margen = costo/u × unidades.' +
+      (col.sugerido || col.sugeridoTotal ? ' Precio sugerido = costo/u + margen sugerido; el margen no cambia el costo.' : '')]), E.nota);
+  }
+
+  // ---------- Armar la hoja ----------
+  const hoja = XLSX.utils.aoa_to_sheet(filas);
+  Object.keys(formatos).forEach(k => {
+    const [r, c] = k.split(',').map(Number);
+    const celda = hoja[XLSX.utils.encode_cell({ r, c })];
+    if (celda && celda.t === 'n') celda.z = formatos[k];
+  });
+  Object.keys(estilos).forEach(k => {
+    const [r, c] = k.split(',').map(Number);
+    const ref = XLSX.utils.encode_cell({ r, c });
+    if (!hoja[ref]) hoja[ref] = { t: 's', v: '' };
+    hoja[ref].s = estilos[k];
+  });
+  hoja['!rows'] = filas.map((f, r) => (r === filaEncabezado ? { hpt: 32 } : null));
+  hoja['!rows'] = hoja['!rows'].map(x => x || {});
+  anchos[2] = Math.max(anchos[2] || 0, 30);
+  hoja['!cols'] = anchos.map(w => ({ wch: w }));
+  const ultimaCol = 5 + defs.length;
+  hoja['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: filaEncabezado, c: 0 }, e: { r: filaEncabezado + d.items.length, c: ultimaCol } }) };
+  hoja['!freeze'] = { xSplit: 0, ySplit: filaEncabezado + 1 };
+
+  const libro = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(libro, hoja, l.id);
   XLSX.writeFile(libro, l.id + '.xlsx');
   aviso('Excel descargado: ' + l.id + '.xlsx', 'exito');
 }
 
+function etiquetaMargenItem(r) {
+  if (!r || !r.margen_tipo) return '';
+  return textoMargenCorto(r.margen_tipo, r.margen_valor) + (r.margen_propio ? ' (propio)' : ' (de la lista)');
+}
+
 function textoMargenCorto(tipo, valor) {
   const v = fmt(valor, 2).replace(/,00$/, '');
-  return ({ RECARGO: 'Recargo ' + v + ' %', MARGEN: 'Margen ' + v + ' %', MONTO: 'Monto ' + v + ' Bs por unidad' })[tipo] || tipo;
+  return ({ RECARGO: 'Recargo ' + v + ' %', MARGEN: 'Margen ' + v + ' %', MONTO: 'Monto ' + v + ' Bs por unidad', MANUAL: 'Manual ' + fmt(valor) + ' Bs' })[tipo] || tipo;
 }

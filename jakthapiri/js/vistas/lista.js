@@ -5,14 +5,14 @@
  * se calcula al instante en el navegador con calculo.js, una copia generada automáticamente de
  * Calculo.gs (las mismas fórmulas). Al guardar, el servidor vuelve a calcular y guarda el resultado oficial.
  */
-import { abrirDescarga } from '../exportar.js?v=20261222l';
-import { calcularLista, compararMetodos } from '../calculo.js?v=20261222l';
-import { api } from '../api.js?v=20261222l';
-import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222l';
+import { abrirDescarga } from '../exportar.js?v=20261222n';
+import { calcularLista, compararMetodos } from '../calculo.js?v=20261222n';
+import { api } from '../api.js?v=20261222n';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222n';
 import {
   h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
   aviso, avisoError, etiqueta, NOMBRES_ESTADO, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
-} from '../ui.js?v=20261222l';
+} from '../ui.js?v=20261222n';
 
 const OTRO = '__otro';
 

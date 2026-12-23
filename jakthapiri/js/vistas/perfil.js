@@ -1,8 +1,8 @@
 /**
  * Jakthapiri — mi perfil: nombre, email y contraseña.
  */
-import { api } from '../api.js?v=20261222l';
-import { h, agregar, campo, entrada, aviso, botonAccion, NOMBRES_ROL } from '../ui.js?v=20261222l';
+import { api } from '../api.js?v=20261222n';
+import { h, agregar, campo, entrada, aviso, botonAccion, NOMBRES_ROL } from '../ui.js?v=20261222n';
 
 export async function vistaPerfil(contenedor, params, ctx) {
   const u = ctx.usuario;

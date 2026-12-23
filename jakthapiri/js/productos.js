@@ -6,7 +6,7 @@
  * - Se actualiza solo en segundo plano (si tiene más de 3 minutos) y cada vez que se crea,
  *   edita o importa un producto.
  */
-import { api } from './api.js?v=20261222l';
+import { api } from './api.js?v=20261222n';
 
 const CLAVE = 'jk_productos_v1';
 const MINUTOS_VIGENCIA = 3;

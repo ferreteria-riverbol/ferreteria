@@ -2,7 +2,7 @@
  * Jakthapiri — PDF de una lista de importación (tamaño carta, horizontal), con jsPDF y jsPDF-AutoTable.
  * Las bibliotecas se cargan solo la primera vez que se pide un PDF.
  */
-import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222l';
+import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222n';
 
 const URL_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
 const URL_AUTOTABLE = 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js';
@@ -49,7 +49,7 @@ function textoMargen(tipo, valor) {
  *              secciones: { resumen, gastos, notas } } (ver exportar.js). Sin selección se incluye todo.
  */
 export async function descargarPdfLista(d, seleccion) {
-  const todo = { columnas: { precio: true, subtotal: true, compra: true, asignado: true, gastos: true, costo: true, sugerido: true, costoTotal: true, sugeridoTotal: true, mercado: false },
+  const todo = { columnas: { unidCaja: true, margen: false, precio: true, subtotal: true, compra: true, asignado: true, gastos: true, costo: true, sugerido: true, costoTotal: true, sugeridoTotal: true, mercado: false },
     secciones: { resumen: true, gastos: true, notas: true } };
   const col = (seleccion || todo).columnas;
   const sec = (seleccion || todo).secciones;
@@ -147,9 +147,12 @@ export async function descargarPdfLista(d, seleccion) {
   if (y > doc.internal.pageSize.getHeight() - 30) { doc.addPage(); y = 16; }
   doc.text('Productos: costo de adquisición', margen, y);
   // Columnas elegidas: [id, título, valor de la celda, total del pie, estilo]
+  const textoMargenItem = r => (r.margen_tipo ? textoMargen(r.margen_tipo, r.margen_valor).replace('Recargo sobre el costo', 'Recargo').replace('Margen sobre el resultado', 'Margen').replace('Monto fijo por unidad', 'Monto') + (r.margen_propio ? '\n(propio)' : '\n(de la lista)') : '');
   const defs = [
+    ['unidCaja', 'Unid./caja', r => fmt(r.unid_caja, 0), null],
     ['precio', 'Precio/u', r => fmt(r.precio_unit_moneda) + ' ' + r.moneda_precio, null],
     ['subtotal', 'Subtotal compra', r => fmt(r.precio_unit_moneda * r.unidades) + ' ' + r.moneda_precio + (r.moneda_precio !== base ? '\n' + fmt(r.valor_compra_bob) + ' Bs' : ''), r => r.valor_compra_bob, ' Bs'],
+    ['margen', 'Margen sugerido', r => textoMargenItem(r), null],
     ['compra', 'Compra/u (Bs)', r => fmt(r.compra_unit_bob), null],
     ['asignado', 'Gastos asignados (Bs)', r => fmt(r.gasto_asignado_bob) + (tot.gastos_bob > 0 ? '\n' + fmt(r.gasto_asignado_bob / tot.gastos_bob * 100, 1) + ' %' : ''), r => r.gasto_asignado_bob],
     ['gastos', 'Gastos/u (Bs)', r => fmt(r.gasto_unit_bob) + (r.aumento_pct !== null && r.aumento_pct !== undefined ? '\n+' + fmt(r.aumento_pct, 1) + ' %' : ''), null],
