@@ -237,6 +237,9 @@ export function conRetardo(fn, ms) {
   return envuelta;
 }
 
+/** Cómo se muestra cada estado de lista (CERRADA se muestra como Terminada). */
+export const NOMBRES_ESTADO = { BORRADOR: 'BORRADOR', CERRADA: 'TERMINADA', ANULADA: 'ANULADA' };
+
 export const NOMBRES_ROL = { ADMIN_GENERAL: 'Admin general', ADMINISTRADOR: 'Administrador', USUARIO: 'Usuario' };
 export const NOMBRES_METODO = { CAJA: 'Por caja', VALOR: 'Por valor', PESO: 'Por peso', VOLUMEN: 'Por volumen' };
 export const AYUDA_METODO = {

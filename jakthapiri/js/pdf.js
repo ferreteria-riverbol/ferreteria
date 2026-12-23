@@ -2,7 +2,7 @@
  * Jakthapiri — PDF de una lista de importación (tamaño carta, horizontal), con jsPDF y jsPDF-AutoTable.
  * Las bibliotecas se cargan solo la primera vez que se pide un PDF.
  */
-import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222h';
+import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222i';
 
 const URL_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
 const URL_AUTOTABLE = 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js';
@@ -66,7 +66,7 @@ export async function descargarPdfLista(d) {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(...GRIS);
-  doc.text(t(d.sistema + ' · Estado: ' + l.estado + ' · Generado el ' + new Date().toLocaleString('es-BO') + (d.usuario ? ' por ' + d.usuario : '')), ancho - margen, 16, { align: 'right' });
+  doc.text(t(d.sistema + ' · Estado: ' + ({ BORRADOR: 'Borrador', CERRADA: 'Terminada', ANULADA: 'Anulada' }[l.estado] || l.estado) + ' · Generado el ' + new Date().toLocaleString('es-BO') + (d.usuario ? ' por ' + d.usuario : '')), ancho - margen, 16, { align: 'right' });
 
   const monedasUsadas = {};
   monedasUsadas[d.cab.moneda_compra] = true;

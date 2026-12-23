@@ -5,14 +5,14 @@
  * se calcula al instante en el navegador con calculo.js, una copia generada automáticamente de
  * Calculo.gs (las mismas fórmulas). Al guardar, el servidor vuelve a calcular y guarda el resultado oficial.
  */
-import { descargarPdfLista } from '../pdf.js?v=20261222h';
-import { calcularLista, compararMetodos } from '../calculo.js?v=20261222h';
-import { api } from '../api.js?v=20261222h';
-import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222h';
+import { descargarPdfLista } from '../pdf.js?v=20261222i';
+import { calcularLista, compararMetodos } from '../calculo.js?v=20261222i';
+import { api } from '../api.js?v=20261222i';
+import { cargarProductos, buscarProductos, productosEnMemoria, alActualizarProductos } from '../productos.js?v=20261222i';
 import {
   h, agregar, vaciar, fmt, fmtFecha, fmtFechaHora, parseNum, numEditable, campo, selector, entrada, entradaNumero, modal, confirmar,
-  aviso, avisoError, etiqueta, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
-} from '../ui.js?v=20261222h';
+  aviso, avisoError, etiqueta, NOMBRES_ESTADO, mensaje, botonAccion, conRetardo, NOMBRES_METODO, AYUDA_METODO, NOMBRES_MARGEN, AYUDA_MARGEN
+} from '../ui.js?v=20261222i';
 
 const OTRO = '__otro';
 
@@ -182,7 +182,7 @@ class EditorLista {
     this.dibujarTasas();
     this.dibujarItems();
     this.dibujarGastos();
-    this.actualizarResultados();
+    if (this.editable) this.recalcular(); else this.actualizarResultados();
     if (this.corregidos && this.editable) {
       aviso(this.corregidos + ' producto(s) tenían cajas con decimales: se pasaron a unidades. Revisa la cantidad y guarda.', 'info', 9000);
       this.corregidos = 0;
@@ -198,7 +198,8 @@ class EditorLista {
     const botones = [];
     if (this.editable) {
       botones.push(botonAccion('Guardar', 'primario', () => this.guardar()));
-      botones.push(botonAccion('Cerrar lista', '', () => this.cerrarLista()));
+      botones.push(botonAccion('Guardar y salir', '', () => this.guardarYSalir()));
+      botones.push(botonAccion('Terminar lista', '', () => this.terminarLista()));
     }
     if (l.estado === 'CERRADA' && p.listasReabrir) botones.push(botonAccion('Reabrir', '', () => this.cambiarEstado('BORRADOR')));
     if (p.listasEditar) botones.push(botonAccion('Duplicar', '', () => this.duplicar()));
@@ -208,7 +209,7 @@ class EditorLista {
     const barra = h('div', { class: 'barra-titulo barra-fija' },
       h('a', { href: '#/listas', class: 'boton chico no-imprimir' }, '← Listas'),
       h('h1', null, h('span', { class: 'mono' }, l.id), ' · ', l.nombre),
-      etiqueta(l.estado),
+      etiqueta(NOMBRES_ESTADO[l.estado] || l.estado, l.estado),
       this.indicadorGuardado, this.spinner,
       h('div', { class: 'espacio' }),
       h('div', { class: 'fila no-imprimir' }, botones));
@@ -915,7 +916,7 @@ class EditorLista {
         ind('Precio sugerido total (Bs)', fmt((this.resItems || []).reduce((a, r) => a + (r && r.costo_margen_total_bob ? r.costo_margen_total_bob : 0), 0)), 'con el margen sugerido'),
         ind('Factor de importación', t.factor_importacion ? fmt(t.factor_importacion, 3) : '—', 'Costo ÷ compra'),
         ind('Tipo de cambio de compra', tasa ? fmt(tasa, 4) : '—', tasa ? 'Bs por 1 ' + moneda : 'falta la tasa')),
-      mensaje('error', this.editable ? 'Para cerrar la lista corrige:' : 'Problemas:', this.calculo && this.calculo.errores),
+      mensaje('error', this.editable ? 'Para terminar la lista corrige:' : 'Problemas:', this.calculo && this.calculo.errores),
       mensaje('aviso', 'Avisos:', this.calculo && this.calculo.avisos));
   }
 
@@ -970,17 +971,24 @@ class EditorLista {
     if (!silencioso) aviso('Lista guardada.', 'exito');
   }
 
-  async cerrarLista() {
-    const ok = await confirmar('Cerrar lista',
-      (this.sucio ? 'Primero se guardarán tus cambios. ' : '') +
-      'Al cerrar, la lista queda fija como historial y ya no se puede editar. Solo un administrador puede reabrirla. ¿Cerrar ' + this.lista.id + '?', 'Cerrar lista');
+  async guardarYSalir() {
+    await this.guardar(true);
+    aviso('Lista ' + this.lista.id + ' guardada.', 'exito');
+    location.hash = '#/listas';
+  }
+
+  /** Guarda y termina la lista en un solo pedido al servidor. */
+  async terminarLista() {
+    const ok = await confirmar('Terminar lista',
+      (this.sucio ? 'Se guardarán tus cambios y la lista ' : 'La lista ') + this.lista.id +
+      ' quedará terminada: fija como historial y sin poder editarse. Solo un administrador puede reabrirla. ¿Terminar?', 'Terminar lista');
     if (!ok) return;
-    if (this.sucio) await this.guardar(true);
-    if (this.calculo && this.calculo.errores && this.calculo.errores.length) {
-      aviso('La lista se guardó, pero no se puede cerrar: corrige los problemas indicados en el resumen.', 'error');
-      return;
-    }
-    await this.cambiarEstado('CERRADA', true);
+    this.recalcularLuego.cancelar();
+    const r = await api('listaGuardar', Object.assign({ id: this.lista.id, terminar: true }, this.pedido()));
+    this.cargarDatos(r);
+    this.dibujar();
+    if (r.terminada) aviso('Lista terminada.', 'exito');
+    else aviso('Se guardó, pero no se pudo terminar. ' + (r.motivo || ''), 'error');
   }
 
   async cambiarEstado(estado, sinPreguntar) {
@@ -991,7 +999,7 @@ class EditorLista {
     const r = await api('listaCambiarEstado', { id: this.lista.id, estado });
     this.cargarDatos(r);
     this.dibujar();
-    aviso('Lista ' + (estado === 'CERRADA' ? 'cerrada' : estado === 'BORRADOR' ? 'reabierta' : 'anulada') + '.', 'exito');
+    aviso('Lista ' + (estado === 'CERRADA' ? 'terminada' : estado === 'BORRADOR' ? 'reabierta' : 'anulada') + '.', 'exito');
   }
 
   async anular() {

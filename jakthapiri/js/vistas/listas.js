@@ -1,9 +1,9 @@
 /**
  * Jakthapiri — listado de listas de importación y creación de una lista nueva.
  */
-import { api } from '../api.js?v=20261222h';
-import { h, agregar, vaciar, fmt, fmtFecha, campo, selector, entrada, entradaNumero, modal, etiqueta, botonAccion, conRetardo,
-  NOMBRES_METODO, NOMBRES_MARGEN, AYUDA_MARGEN, hoyTexto, parseNum } from '../ui.js?v=20261222h';
+import { api } from '../api.js?v=20261222i';
+import { h, agregar, NOMBRES_ESTADO, vaciar, fmt, fmtFecha, campo, selector, entrada, entradaNumero, modal, etiqueta, botonAccion, conRetardo,
+  NOMBRES_METODO, NOMBRES_MARGEN, AYUDA_MARGEN, hoyTexto, parseNum } from '../ui.js?v=20261222i';
 
 export async function vistaListas(contenedor, params, ctx) {
   const filtros = { texto: '', estado: '' };
@@ -11,7 +11,7 @@ export async function vistaListas(contenedor, params, ctx) {
 
   const texto = entrada('', { placeholder: 'Buscar por ID, nombre, proveedor o país', style: { minWidth: '200px', flex: '1', maxWidth: '420px' } });
   const estado = selector([{ valor: '', texto: 'Todos los estados' }, { valor: 'BORRADOR', texto: 'Borrador' },
-    { valor: 'CERRADA', texto: 'Cerrada' }, { valor: 'ANULADA', texto: 'Anulada' }], '');
+    { valor: 'CERRADA', texto: 'Terminada' }, { valor: 'ANULADA', texto: 'Anulada' }], '');
   const buscar = conRetardo(() => { filtros.texto = texto.value; cargar(); }, 400);
   texto.addEventListener('input', buscar);
   estado.addEventListener('change', () => { filtros.estado = estado.value; cargar(); });
@@ -46,7 +46,7 @@ export async function vistaListas(contenedor, params, ctx) {
         h('td', null, l.nombre),
         h('td', null, l.proveedor || '—'),
         h('td', null, fmtFecha(l.fecha)),
-        h('td', null, etiqueta(l.estado)),
+        h('td', null, etiqueta(NOMBRES_ESTADO[l.estado] || l.estado, l.estado)),
         h('td', { class: 'num' }, l.total_items),
         h('td', { class: 'num' }, fmt(l.total_cajas, 0)),
         h('td', { class: 'num' }, fmt(l.total_compra_bob)),
