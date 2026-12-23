@@ -1,9 +1,9 @@
 /**
  * Jakthapiri — listado de listas de importación y creación de una lista nueva.
  */
-import { api } from '../api.js?v=20261222j';
+import { api } from '../api.js?v=20261222k';
 import { h, agregar, NOMBRES_ESTADO, vaciar, fmt, fmtFecha, campo, selector, entrada, entradaNumero, modal, etiqueta, botonAccion, conRetardo,
-  NOMBRES_METODO, NOMBRES_MARGEN, AYUDA_MARGEN, hoyTexto, parseNum } from '../ui.js?v=20261222j';
+  NOMBRES_METODO, NOMBRES_MARGEN, AYUDA_MARGEN, hoyTexto, parseNum } from '../ui.js?v=20261222k';
 
 export async function vistaListas(contenedor, params, ctx) {
   const filtros = { texto: '', estado: '' };

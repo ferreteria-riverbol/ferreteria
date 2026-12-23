@@ -2,7 +2,7 @@
  * Jakthapiri — PDF de una lista de importación (tamaño carta, horizontal), con jsPDF y jsPDF-AutoTable.
  * Las bibliotecas se cargan solo la primera vez que se pide un PDF.
  */
-import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222j';
+import { fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222k';
 
 const URL_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
 const URL_AUTOTABLE = 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js';

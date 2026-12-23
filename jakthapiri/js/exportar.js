@@ -3,8 +3,8 @@
  *
  * columnasProducto() define cada columna de precios una sola vez: el PDF y el Excel usan la misma lista.
  */
-import { h, modal, aviso, fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222j';
-import { descargarPdfLista } from './pdf.js?v=20261222j';
+import { h, modal, aviso, fmt, fmtFecha, NOMBRES_METODO } from './ui.js?v=20261222k';
+import { descargarPdfLista } from './pdf.js?v=20261222k';
 
 const CLAVE_PREFERENCIAS = 'jk_exportar_v1';
 

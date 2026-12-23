@@ -3,8 +3,8 @@
  * Admin general: ve a todos y crea administradores o usuarios hijos de cualquier administrador.
  * Administrador: ve y gestiona solo a sus usuarios hijos.
  */
-import { api } from '../api.js?v=20261222j';
-import { h, agregar, vaciar, fmtFechaHora, campo, selector, entrada, modal, aviso, etiqueta, botonAccion, confirmar, NOMBRES_ROL } from '../ui.js?v=20261222j';
+import { api } from '../api.js?v=20261222k';
+import { h, agregar, vaciar, fmtFechaHora, campo, selector, entrada, modal, aviso, etiqueta, botonAccion, confirmar, NOMBRES_ROL } from '../ui.js?v=20261222k';
 
 export async function vistaUsuarios(contenedor, params, ctx) {
   const esGeneral = ctx.usuario.rol === 'ADMIN_GENERAL';
